@@ -1,0 +1,467 @@
+/**
+ * Supabase Auth helpers for Academio.
+ *
+ * All auth interactions go through these wrappers so that
+ * error handling and session shape stay consistent.
+ */
+
+import { supabase, isSupabaseConfigured } from './client';
+import type { ProfileRow, UserRole, ProfileUpdates, StudentProfileUpdates } from './types';
+import {
+  getProfileSelectFields,
+  isStatusColumnMissingError,
+  markProfileStatusUnsupported,
+  markProfileStatusSupported,
+  checkSupportsProfileStatus,
+  normalizeProfileRow,
+  stripStatusField,
+} from './profile-helpers';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface AuthUser {
+  id: string;
+  email: string | undefined;
+  profile: ProfileRow | null;
+}
+
+export interface AuthErrorDetails {
+  message: string;
+  code?: string;
+  status?: number;
+}
+
+export interface AuthResult<T = void> {
+  data: T | null;
+  error: string | null;
+  errorDetails?: AuthErrorDetails | null;
+  requiresEmailConfirmation?: boolean;
+}
+
+// ─── Sign-up ──────────────────────────────────────────────────────────────────
+
+export interface SignUpExtraFields {
+  phone?: string;
+  semester?: number;
+  section?: string;
+  college?: string;
+  usn?: string;
+}
+
+/**
+ * Register a new user.
+ *
+ * The trigger `on_auth_user_created` automatically creates a `profiles` row
+ * with role = 'student'. An admin must later promote the role if needed.
+ */
+export async function signUp(
+  email: string,
+  password: string,
+  displayName: string,
+  department?: string,
+  identifier?: string,
+  extra?: SignUpExtraFields
+): Promise<AuthResult<AuthUser>> {
+  if (!isSupabaseConfigured) {
+    return {
+      data: null,
+      error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local',
+    };
+  }
+
+  const cleanEmail = email.trim();
+  const cleanUsn = (extra?.usn || identifier || '').trim().toUpperCase();
+  const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}` : undefined;
+
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password,
+    options: {
+      emailRedirectTo: redirectTo,
+      data: {
+        display_name: displayName.trim(),
+        full_name: displayName.trim(),
+        department: (department || '').trim(),
+        identifier: cleanUsn,
+        usn: cleanUsn,
+        phone: (extra?.phone || '').trim(),
+        semester: extra?.semester ?? null,
+        section: (extra?.section || '').trim().toUpperCase(),
+        college: (extra?.college || '').trim(),
+      },
+    },
+  });
+
+  if (error) {
+    console.warn('[Academio Auth] Sign-up failed:', {
+      status: error.status,
+      code: error.code,
+      message: error.message,
+    });
+    return {
+      data: null,
+      error: error.message,
+      errorDetails: {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      },
+    };
+  }
+
+  if (!data.user) return { data: null, error: 'Sign-up succeeded but no user was returned.' };
+
+  const requiresEmailConfirmation = !data.session;
+  console.info('[Academio Auth] Sign-up completed:', {
+    userId: data.user.id,
+    hasSession: Boolean(data.session),
+    emailConfirmed: Boolean(data.user.confirmed_at || data.user.email_confirmed_at),
+    requiresEmailConfirmation,
+  });
+
+  // Profile is created by DB trigger. If session is active, fetch it.
+  const profile = data.session ? await fetchProfile(data.user.id) : null;
+
+  return {
+    data: { id: data.user.id, email: data.user.email, profile },
+    error: null,
+    requiresEmailConfirmation,
+  };
+}
+
+// ─── Resend Verification Email ────────────────────────────────────────────────
+
+/**
+ * Resend the confirmation/verification email for a pending user signup.
+ */
+export async function resendVerificationEmail(email: string): Promise<AuthResult> {
+  if (!isSupabaseConfigured) {
+    return {
+      data: null,
+      error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local',
+    };
+  }
+
+  const cleanEmail = email.trim();
+  if (!cleanEmail) {
+    return {
+      data: null,
+      error: 'Please provide a valid email address to resend confirmation.',
+      errorDetails: {
+        message: 'Email address cannot be empty.',
+        code: 'validation_failed',
+        status: 400,
+      },
+    };
+  }
+
+  const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}` : undefined;
+
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: cleanEmail,
+    options: {
+      emailRedirectTo: redirectTo,
+    },
+  });
+
+  if (error) {
+    console.warn('[Academio Auth] Resend verification failed:', {
+      status: error.status,
+      code: error.code,
+      message: error.message,
+    });
+
+    let friendlyMessage = error.message;
+    if (
+      error.status === 429 ||
+      error.message?.toLowerCase().includes('rate limit') ||
+      error.message?.toLowerCase().includes('security purposes')
+    ) {
+      friendlyMessage =
+        'For security purposes, you can only request a confirmation email once every 60 seconds. Please wait before trying again.';
+    }
+
+    return {
+      data: null,
+      error: friendlyMessage,
+      errorDetails: {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      },
+    };
+  }
+
+  return { data: null, error: null };
+}
+
+// ─── Sign-in ──────────────────────────────────────────────────────────────────
+
+export async function signIn(
+  email: string,
+  password: string
+): Promise<AuthResult<AuthUser>> {
+  if (!isSupabaseConfigured) {
+    return {
+      data: null,
+      error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local',
+    };
+  }
+
+  const cleanEmail = email.trim();
+
+  if (!cleanEmail) {
+    return {
+      data: null,
+      error: 'Please enter your college email address.',
+      errorDetails: {
+        message: 'Email address cannot be empty.',
+        code: 'validation_failed',
+        status: 400,
+      },
+    };
+  }
+
+  if (!cleanEmail.includes('@')) {
+    return {
+      data: null,
+      error: 'Please enter a valid college email address (e.g. name@college.edu). USN cannot be used for password authentication.',
+      errorDetails: {
+        message: 'Invalid email format.',
+        code: 'validation_failed',
+        status: 400,
+      },
+    };
+  }
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+
+  if (error) {
+    console.warn('[Academio Auth] Sign-in failed:', {
+      status: error.status,
+      code: error.code,
+      message: error.message,
+    });
+
+    let friendlyMessage = error.message;
+
+    if (
+      error.code === 'email_not_confirmed' ||
+      error.message?.toLowerCase().includes('email not confirmed')
+    ) {
+      friendlyMessage =
+        'Email not confirmed (HTTP 400). Supabase requires email verification before signing in. ' +
+        'Please check your inbox for the confirmation link, or disable "Confirm email" in Supabase Auth settings.';
+    } else if (
+      error.code === 'invalid_credentials' ||
+      error.message?.toLowerCase().includes('invalid login credentials')
+    ) {
+      friendlyMessage =
+        'Invalid email or password (HTTP 400). Please verify your email and password, or make sure your account email has been confirmed.';
+    }
+
+    return {
+      data: null,
+      error: friendlyMessage,
+      errorDetails: {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      },
+    };
+  }
+
+  if (!data.user) return { data: null, error: 'Sign-in succeeded but no user was returned.' };
+
+  const profile = await fetchProfile(data.user.id);
+
+  return {
+    data: { id: data.user.id, email: data.user.email, profile },
+    error: null,
+  };
+}
+
+// ─── Sign-out ─────────────────────────────────────────────────────────────────
+
+export async function signOut(): Promise<AuthResult> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: null };
+  }
+  const { error } = await supabase.auth.signOut();
+  return { data: null, error: error?.message ?? null };
+}
+
+// ─── Current session ──────────────────────────────────────────────────────────
+
+/**
+ * Returns the currently authenticated user with their profile,
+ * or null if the user is not signed in.
+ */
+export async function getCurrentUser(): Promise<AuthUser | null> {
+  if (!isSupabaseConfigured) return null;
+
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) return null;
+
+    const profile = await fetchProfile(session.user.id);
+    return { id: session.user.id, email: session.user.email, profile };
+  } catch (err) {
+    console.warn('[Academio] Failed to get session:', err);
+    return null;
+  }
+}
+
+// ─── Profile helpers ──────────────────────────────────────────────────────────
+
+/**
+ * Fetch a profile row by auth user UUID.
+ * Returns null if not found (e.g. profile trigger hasn't run yet).
+ * Gracefully adapts to pre-Migration-009 schemas if `status` column does not exist.
+ */
+export async function fetchProfile(userId: string): Promise<ProfileRow | null> {
+  if (!isSupabaseConfigured) return null;
+
+  try {
+    let selectFields = getProfileSelectFields();
+    let { data, error } = await supabase
+      .from('profiles')
+      .select(selectFields)
+      .eq('id', userId)
+      .maybeSingle();
+
+    // Fallback if profiles.status does not exist (pre-Migration-009)
+    if (error && isStatusColumnMissingError(error)) {
+      markProfileStatusUnsupported();
+      selectFields = getProfileSelectFields();
+      const retry = await supabase
+        .from('profiles')
+        .select(selectFields)
+        .eq('id', userId)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    } else if (!error && data && checkSupportsProfileStatus() === null) {
+      markProfileStatusSupported();
+    }
+
+    if (!data && !error) {
+      // Short delay and retry in case trigger creation was concurrent
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const retry = await supabase
+        .from('profiles')
+        .select(selectFields)
+        .eq('id', userId)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      console.warn('[Academio] fetchProfile error:', error.message);
+      return null;
+    }
+    return data ? normalizeProfileRow(data) : null;
+  } catch (err) {
+    console.warn('[Academio] fetchProfile error:', err);
+    return null;
+  }
+}
+
+/**
+ * Update permitted profile fields of the currently signed-in user.
+ * Students can update display_name, avatar_url, phone, and submit initial USN.
+ * Institutional fields and roles are protected by database grants and triggers.
+ */
+export async function updateMyProfile(
+  updates: StudentProfileUpdates | ProfileUpdates
+): Promise<AuthResult<ProfileRow>> {
+  if (!isSupabaseConfigured) return { data: null, error: 'Supabase not configured' };
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { data: null, error: 'Not authenticated.' };
+
+  // Strip status to ensure it is never dispatched in client updates
+  const safeUpdates = stripStatusField(updates);
+
+  let selectFields = getProfileSelectFields();
+  let { data, error } = await supabase
+    .from('profiles')
+    .update(safeUpdates)
+    .eq('id', user.id)
+    .select(selectFields)
+    .single();
+
+  if (error && isStatusColumnMissingError(error)) {
+    markProfileStatusUnsupported();
+    selectFields = getProfileSelectFields();
+    const retry = await supabase
+      .from('profiles')
+      .update(safeUpdates)
+      .eq('id', user.id)
+      .select(selectFields)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  } else if (!error && data && checkSupportsProfileStatus() === null) {
+    markProfileStatusSupported();
+  }
+
+  if (error) return { data: null, error: error.message };
+  return { data: normalizeProfileRow(data), error: null };
+}
+
+// ─── Role helpers (read-only from DB) ────────────────────────────────────────
+
+/**
+ * Read the calling user's role directly from the profiles table via the
+ * SECURITY DEFINER function. This is the authoritative source of truth —
+ * not any client-side claim.
+ */
+export async function getMyRole(): Promise<UserRole | null> {
+  if (!isSupabaseConfigured) return null;
+
+  const { data, error } = await supabase.rpc('current_app_role');
+  if (error) {
+    console.warn('[Academio] getMyRole error:', error.message);
+    return null;
+  }
+  return (data as UserRole) ?? null;
+}
+
+// ─── Auth state listener ──────────────────────────────────────────────────────
+
+/**
+ * Subscribe to auth state changes (SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED, …).
+ * Returns an unsubscribe function — call it in a useEffect cleanup.
+ *
+ * @example
+ * useEffect(() => {
+ *   const unsub = onAuthStateChange((user) => setUser(user));
+ *   return unsub;
+ * }, []);
+ */
+export function onAuthStateChange(
+  callback: (user: AuthUser | null) => void
+): () => void {
+  if (!isSupabaseConfigured) {
+    return () => {};
+  }
+
+  const { data: { subscription } } = supabase.auth.onAuthStateChange(
+    async (_event, session) => {
+      if (!session?.user) {
+        callback(null);
+        return;
+      }
+      const profile = await fetchProfile(session.user.id);
+      callback({ id: session.user.id, email: session.user.email, profile });
+    }
+  );
+
+  return () => subscription.unsubscribe();
+}

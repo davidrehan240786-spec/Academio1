@@ -1,0 +1,1371 @@
+/**
+ * Supabase data-access helpers for Academio.
+ *
+ * Every function in this file maps 1-to-1 to a table or RPC function
+ * defined in supabase/migrations/001_initial_schema.sql.
+ *
+ * Rules:
+ *  - Never expose join_code to the client; use the request_classroom_join RPC.
+ *  - Respect RLS: the anon role has no grants; all calls require a session.
+ *  - Return typed results; callers handle UI-layer error display.
+ */
+
+import { supabase, isSupabaseConfigured } from './client';
+import type {
+  UserRole,
+  ProfileRow,
+  ClassroomRow,
+  SubjectRow,
+  ClassTeacherAssignmentRow,
+  SubjectTeacherAssignmentRow,
+  StudentEnrollmentRow,
+  JoinRequestRow,
+  AttendanceRecordRow,
+  IAMarkRow,
+  AssignmentMarkRow,
+  AuditLogRow,
+  AuditLogInsert,
+  AttendanceRecordInsert,
+  IAMarkInsert,
+  AssignmentMarkInsert,
+  CorrectionRequestRow,
+  CorrectionRequestInsert,
+  AcademicConfigRow,
+  ProfileUpdates,
+  StudentProfileUpdates,
+  AdminProfileUpdates,
+  CoordinatorStudentProfileUpdates,
+  CoordinatorStudentProfileResult,
+  AdminProvisionUserPayload,
+  ProvisionedUserResult,
+} from './types';
+import {
+  PROFILE_SELECT_FIELDS,
+  getProfileSelectFields,
+  isStatusColumnMissingError,
+  markProfileStatusUnsupported,
+  markProfileStatusSupported,
+  checkSupportsProfileStatus,
+  normalizeProfileRow,
+  stripStatusField,
+} from './profile-helpers';
+
+// ─── Generic result wrapper ───────────────────────────────────────────────────
+
+export interface Result<T> {
+  data: T | null;
+  error: string | null;
+}
+
+function ok<T>(data: T): Result<T> {
+  return { data, error: null };
+}
+
+function fail<T>(error: unknown): Result<T> {
+  const msg = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+    ? error
+    : 'An unexpected error occurred.';
+  return { data: null, error: msg };
+}
+
+// ─── Profiles ─────────────────────────────────────────────────────────────────
+
+/** Fetch a single profile by its UUID (subject to RLS can_view_profile). */
+export async function getProfile(profileId: string): Promise<Result<ProfileRow>> {
+  let selectFields = getProfileSelectFields();
+  let { data, error } = await supabase
+    .from('profiles')
+    .select(selectFields)
+    .eq('id', profileId)
+    .single();
+
+  if (error && isStatusColumnMissingError(error)) {
+    markProfileStatusUnsupported();
+    selectFields = getProfileSelectFields();
+    const retry = await supabase
+      .from('profiles')
+      .select(selectFields)
+      .eq('id', profileId)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  } else if (!error && data && checkSupportsProfileStatus() === null) {
+    markProfileStatusSupported();
+  }
+
+  if (error) return fail(error.message);
+  return ok(normalizeProfileRow(data));
+}
+
+/** List all profiles visible to the current user (admin sees all). */
+export async function listProfiles(): Promise<Result<ProfileRow[]>> {
+  let selectFields = getProfileSelectFields();
+  let { data, error } = await supabase
+    .from('profiles')
+    .select(selectFields)
+    .order('display_name');
+
+  if (error && isStatusColumnMissingError(error)) {
+    markProfileStatusUnsupported();
+    selectFields = getProfileSelectFields();
+    const retry = await supabase
+      .from('profiles')
+      .select(selectFields)
+      .order('display_name');
+    data = retry.data;
+    error = retry.error;
+  } else if (!error && data && checkSupportsProfileStatus() === null) {
+    markProfileStatusSupported();
+  }
+
+  if (error) return fail(error.message);
+  return ok((data ?? []).map(normalizeProfileRow));
+}
+
+/** List profiles filtered by role (admin use). */
+export async function listProfilesByRole(role: UserRole): Promise<Result<ProfileRow[]>> {
+  let selectFields = getProfileSelectFields();
+  let { data, error } = await supabase
+    .from('profiles')
+    .select(selectFields)
+    .eq('role', role)
+    .order('display_name');
+
+  if (error && isStatusColumnMissingError(error)) {
+    markProfileStatusUnsupported();
+    selectFields = getProfileSelectFields();
+    const retry = await supabase
+      .from('profiles')
+      .select(selectFields)
+      .eq('role', role)
+      .order('display_name');
+    data = retry.data;
+    error = retry.error;
+  } else if (!error && data && checkSupportsProfileStatus() === null) {
+    markProfileStatusSupported();
+  }
+
+  if (error) return fail(error.message);
+  return ok((data ?? []).map(normalizeProfileRow));
+}
+
+/**
+ * Update permitted profile fields for a user.
+ * Role changes must be done via the Supabase SQL editor by an admin.
+ */
+export async function updateProfile(
+  profileId: string,
+  updates: ProfileUpdates
+): Promise<Result<ProfileRow>> {
+  // Strip status to ensure it is never dispatched in client updates
+  const safeUpdates = stripStatusField(updates);
+
+  let selectFields = getProfileSelectFields();
+  let { data, error } = await supabase
+    .from('profiles')
+    .update(safeUpdates)
+    .eq('id', profileId)
+    .select(selectFields)
+    .single();
+
+  if (error && isStatusColumnMissingError(error)) {
+    markProfileStatusUnsupported();
+    selectFields = getProfileSelectFields();
+    const retry = await supabase
+      .from('profiles')
+      .update(safeUpdates)
+      .eq('id', profileId)
+      .select(selectFields)
+      .single();
+    data = retry.data;
+    error = retry.error;
+  } else if (!error && data && checkSupportsProfileStatus() === null) {
+    markProfileStatusSupported();
+  }
+
+  if (error) return fail(error.message);
+  return ok(normalizeProfileRow(data));
+}
+
+/**
+ * Update institutional profile fields for a user.
+ * Administrator-only operation executed via the admin_update_profile RPC.
+ * Compatible with both Migration 004 (7 params) and Migration 009 (9 params).
+ */
+export async function adminUpdateProfile(
+  targetUserId: string,
+  updates: AdminProfileUpdates
+): Promise<Result<ProfileRow>> {
+  let { data, error } = await supabase.rpc('admin_update_profile', {
+    p_target_user_id: targetUserId,
+    p_college: updates.college ?? null,
+    p_department: updates.department ?? null,
+    p_semester: updates.semester ?? null,
+    p_section: updates.section ?? null,
+    p_usn: updates.usn ?? null,
+    p_role: updates.role ?? null,
+    p_display_name: updates.display_name ?? null,
+    p_phone: updates.phone ?? null,
+  });
+
+  // Fallback to 7-argument signature if Migration 009 is not yet applied
+  if (error && (
+    error.message.includes('function') ||
+    error.message.includes('parameter') ||
+    error.message.includes('candidate')
+  )) {
+    const fallback = await supabase.rpc('admin_update_profile', {
+      p_target_user_id: targetUserId,
+      p_college: updates.college ?? null,
+      p_department: updates.department ?? null,
+      p_semester: updates.semester ?? null,
+      p_section: updates.section ?? null,
+      p_usn: updates.usn ?? null,
+      p_role: updates.role ?? null,
+    });
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error) return fail(error.message);
+  return ok(normalizeProfileRow(data));
+}
+
+/**
+ * Update permitted student contact information (display name, phone).
+ * Authorized for Administrators and assigned Class Teachers via coordinator_update_student_profile RPC.
+ * Strictly prevents modifications to institutional identifiers or roles.
+ * Returns only minimal identity and contact data (id, display_name, phone, updated_at).
+ */
+export async function coordinatorUpdateStudentProfile(
+  targetUserId: string,
+  updates: CoordinatorStudentProfileUpdates
+): Promise<Result<CoordinatorStudentProfileResult>> {
+  const { data, error } = await supabase.rpc('coordinator_update_student_profile', {
+    p_target_user_id: targetUserId,
+    p_phone: updates.phone ?? null,
+    p_display_name: updates.display_name ?? null,
+  });
+
+  if (error) return fail(error.message);
+  return ok(data as CoordinatorStudentProfileResult);
+}
+
+/**
+ * Provision and invite a new user (teacher, class teacher, admin, student).
+ * Invokes the secure admin-provision-user Edge Function using caller's JWT.
+ * The service-role key is kept exclusively on the server and never exposed to the client.
+ */
+export async function adminProvisionUser(
+  payload: AdminProvisionUserPayload
+): Promise<Result<ProvisionedUserResult>> {
+  try {
+    const { data, error } = await supabase.functions.invoke('admin-provision-user', {
+      body: payload,
+    });
+
+    if (error) {
+      let detailedMsg = error.message;
+      try {
+        if ('context' in error && (error as any).context && typeof (error as any).context.json === 'function') {
+          const body = await (error as any).context.json();
+          if (body?.error) detailedMsg = body.error;
+        }
+      } catch {
+        // Fall back to default error message if body parsing fails
+      }
+      if (detailedMsg?.includes('Failed to send') || detailedMsg?.includes('404')) {
+        return fail(
+          'Edge Function "admin-provision-user" is not deployed yet. Please deploy the function via Supabase CLI or invite users via Supabase Dashboard.'
+        );
+      }
+      return fail(detailedMsg || 'Failed to provision user account');
+    }
+
+    if (!data?.success || !data?.user) {
+      return fail(data?.error || 'Invalid response from provisioning service');
+    }
+
+    return ok(data.user as ProvisionedUserResult);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Provisioning failed';
+    return fail(message);
+  }
+}
+
+/**
+ * Update a user's account role.
+ * Administrator-only operation executed via the admin_update_user_role RPC.
+ */
+export async function adminUpdateUserRole(
+  targetUserId: string,
+  newRole: UserRole
+): Promise<Result<ProfileRow>> {
+  const { data, error } = await supabase.rpc('admin_update_user_role', {
+    p_target_user_id: targetUserId,
+    p_new_role: newRole,
+  });
+  if (error) return fail(error.message);
+  return ok(normalizeProfileRow(data));
+}
+
+// ─── Classrooms ───────────────────────────────────────────────────────────────
+
+/**
+ * List active classrooms via the classrooms_public view (join_code excluded).
+ * Authenticated users can call this.
+ */
+export async function listActiveClassrooms(): Promise<Result<Omit<ClassroomRow, never>[]>> {
+  const { data, error } = await supabase
+    .from('classrooms_public')
+    .select('id, name, semester, section, academic_year, status, created_at, updated_at')
+    .order('name');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as ClassroomRow[]);
+}
+
+/**
+ * Fetch a single classroom (all fields visible to the caller per RLS).
+ * join_code column is not granted to the authenticated role,
+ * so it will never appear even if requested.
+ */
+export async function getClassroom(classroomId: string): Promise<Result<ClassroomRow>> {
+  const { data, error } = await supabase
+    .from('classrooms')
+    .select('id, name, semester, section, academic_year, status, created_at, updated_at')
+    .eq('id', classroomId)
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as ClassroomRow);
+}
+
+/** Create a classroom (admin only — enforced by RLS). */
+export async function createClassroom(params: {
+  name: string;
+  semester: string;
+  section: string;
+  academic_year: string;
+  join_code: string;
+  status?: 'active' | 'inactive';
+}): Promise<Result<ClassroomRow>> {
+  const { data, error } = await supabase
+    .from('classrooms')
+    .insert(params)
+    .select('id, name, semester, section, academic_year, status, created_at, updated_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as ClassroomRow);
+}
+
+/** Update classroom metadata (admin only). */
+export async function updateClassroom(
+  classroomId: string,
+  updates: { name?: string; semester?: string; section?: string; academic_year?: string; status?: 'active' | 'inactive' }
+): Promise<Result<ClassroomRow>> {
+  const { data, error } = await supabase
+    .from('classrooms')
+    .update(updates)
+    .eq('id', classroomId)
+    .select('id, name, semester, section, academic_year, status, created_at, updated_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as ClassroomRow);
+}
+
+// ─── Subjects ─────────────────────────────────────────────────────────────────
+
+export async function listSubjects(): Promise<Result<SubjectRow[]>> {
+  const { data, error } = await supabase
+    .from('subjects')
+    .select('id, name, code, created_at, updated_at')
+    .order('code');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as SubjectRow[]);
+}
+
+export async function getSubject(subjectId: string): Promise<Result<SubjectRow>> {
+  const { data, error } = await supabase
+    .from('subjects')
+    .select('id, name, code, created_at, updated_at')
+    .eq('id', subjectId)
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as SubjectRow);
+}
+
+export async function createSubject(params: { name: string; code: string }): Promise<Result<SubjectRow>> {
+  const { data, error } = await supabase
+    .from('subjects')
+    .insert(params)
+    .select('id, name, code, created_at, updated_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as SubjectRow);
+}
+
+// ─── Class Teacher Assignments ────────────────────────────────────────────────
+
+export async function listClassTeacherAssignments(classroomId?: string): Promise<Result<ClassTeacherAssignmentRow[]>> {
+  let query = supabase
+    .from('class_teacher_assignments')
+    .select('classroom_id, teacher_id, assigned_at');
+  if (classroomId) query = query.eq('classroom_id', classroomId);
+  const { data, error } = await query;
+  if (error) return fail(error.message);
+  return ok((data ?? []) as ClassTeacherAssignmentRow[]);
+}
+
+/** Assign a class teacher to a classroom (admin only). */
+export async function assignClassTeacher(classroomId: string, teacherId: string): Promise<Result<ClassTeacherAssignmentRow>> {
+  const { data, error } = await supabase
+    .from('class_teacher_assignments')
+    .insert({ classroom_id: classroomId, teacher_id: teacherId })
+    .select('classroom_id, teacher_id, assigned_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as ClassTeacherAssignmentRow);
+}
+
+export async function removeClassTeacherAssignment(classroomId: string, teacherId: string): Promise<Result<void>> {
+  const { error } = await supabase
+    .from('class_teacher_assignments')
+    .delete()
+    .eq('classroom_id', classroomId)
+    .eq('teacher_id', teacherId);
+  if (error) return fail(error.message);
+  return ok(undefined);
+}
+
+// ─── Subject Teacher Assignments ──────────────────────────────────────────────
+
+export async function listSubjectTeacherAssignments(classroomId: string): Promise<Result<SubjectTeacherAssignmentRow[]>> {
+  const { data, error } = await supabase
+    .from('subject_teacher_assignments')
+    .select('classroom_id, subject_id, teacher_id, assigned_at')
+    .eq('classroom_id', classroomId);
+  if (error) return fail(error.message);
+  return ok((data ?? []) as SubjectTeacherAssignmentRow[]);
+}
+
+/** Assign or reassign a subject teacher to a classroom course. */
+export async function assignSubjectTeacher(
+  classroomId: string,
+  subjectId: string,
+  teacherId: string
+): Promise<Result<SubjectTeacherAssignmentRow>> {
+  const { data, error } = await supabase
+    .from('subject_teacher_assignments')
+    .upsert({
+      classroom_id: classroomId,
+      subject_id: subjectId,
+      teacher_id: teacherId,
+    })
+    .select('classroom_id, subject_id, teacher_id, assigned_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as SubjectTeacherAssignmentRow);
+}
+
+/** Remove a subject teacher assignment from a classroom. */
+export async function removeSubjectTeacherAssignment(
+  classroomId: string,
+  subjectId: string,
+  teacherId: string
+): Promise<Result<void>> {
+  const { error } = await supabase
+    .from('subject_teacher_assignments')
+    .delete()
+    .eq('classroom_id', classroomId)
+    .eq('subject_id', subjectId)
+    .eq('teacher_id', teacherId);
+  if (error) return fail(error.message);
+  return ok(undefined);
+}
+
+// ─── Student Enrollments ──────────────────────────────────────────────────────
+
+/** List enrollments for a classroom (class teacher / admin). */
+export async function listEnrollments(classroomId: string): Promise<Result<StudentEnrollmentRow[]>> {
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .select('classroom_id, student_id, enrolled_at')
+    .eq('classroom_id', classroomId)
+    .order('enrolled_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as StudentEnrollmentRow[]);
+}
+
+/** Enroll a student in a classroom (Class Teacher or Admin). */
+export async function addEnrollment(
+  classroomId: string,
+  studentId: string
+): Promise<Result<StudentEnrollmentRow>> {
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .insert({
+      classroom_id: classroomId,
+      student_id: studentId,
+    })
+    .select('classroom_id, student_id, enrolled_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as StudentEnrollmentRow);
+}
+
+/** Remove a student enrollment from a classroom (Class Teacher or Admin). */
+export async function removeEnrollment(
+  classroomId: string,
+  studentId: string
+): Promise<Result<void>> {
+  const { error } = await supabase
+    .from('student_enrollments')
+    .delete()
+    .eq('classroom_id', classroomId)
+    .eq('student_id', studentId);
+  if (error) return fail(error.message);
+  return ok(undefined);
+}
+
+/** List classrooms a student is enrolled in. If studentId is omitted, uses the authenticated user. */
+export async function listMyEnrollments(studentId?: string): Promise<Result<StudentEnrollmentRow[]>> {
+  let targetId = studentId;
+  if (!targetId) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return fail('Not authenticated.');
+    targetId = user.id;
+  }
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .select('classroom_id, student_id, enrolled_at')
+    .eq('student_id', targetId);
+  if (error) return fail(error.message);
+  return ok((data ?? []) as StudentEnrollmentRow[]);
+}
+
+/** List all student enrollments across all classrooms (admin use). */
+export async function listAllEnrollments(): Promise<Result<StudentEnrollmentRow[]>> {
+  const { data, error } = await supabase
+    .from('student_enrollments')
+    .select('classroom_id, student_id, enrolled_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as StudentEnrollmentRow[]);
+}
+
+/** List all subject teacher assignments across all classrooms (admin use). */
+export async function listAllSubjectTeacherAssignments(): Promise<Result<SubjectTeacherAssignmentRow[]>> {
+  const { data, error } = await supabase
+    .from('subject_teacher_assignments')
+    .select('classroom_id, subject_id, teacher_id, assigned_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as SubjectTeacherAssignmentRow[]);
+}
+
+// ─── Audit Logs ───────────────────────────────────────────────────────────────
+
+export interface ListAuditLogsOptions {
+  page?: number;
+  pageSize?: number;
+  action?: string;
+  performer?: string;
+  status?: string;
+  startDate?: string;
+  endDate?: string;
+  search?: string;
+}
+
+export interface ListAuditLogsResult {
+  rows: AuditLogRow[];
+  totalCount: number;
+}
+
+/**
+ * List genuine audit logs from public.audit_logs (admin only).
+ * Supports server-side pagination, date range filtering, action, user, and full-text search.
+ */
+export async function listAuditLogs(
+  options?: ListAuditLogsOptions
+): Promise<Result<ListAuditLogsResult>> {
+  let query = supabase
+    .from('audit_logs')
+    .select(
+      'id, action, target_resource, details, performed_by, performer_name, performer_role, status, created_at',
+      { count: 'exact' }
+    );
+
+  if (options?.action && options.action !== 'all') {
+    query = query.eq('action', options.action);
+  }
+
+  if (options?.status && options.status !== 'all') {
+    query = query.eq('status', options.status as 'error' | 'info' | 'warning' | 'success');
+  }
+
+  if (options?.performer && options.performer !== 'all') {
+    query = query.ilike('performer_name', `%${options.performer}%`);
+  }
+
+  if (options?.startDate) {
+    query = query.gte('created_at', options.startDate);
+  }
+
+  if (options?.endDate) {
+    const end = options.endDate.includes('T') ? options.endDate : `${options.endDate}T23:59:59.999Z`;
+    query = query.lte('created_at', end);
+  }
+
+  if (options?.search && options.search.trim()) {
+    const cleanSearch = options.search.trim().replace(/[,()]/g, '');
+    if (cleanSearch) {
+      query = query.or(
+        `action.ilike.%${cleanSearch}%,target_resource.ilike.%${cleanSearch}%,details.ilike.%${cleanSearch}%,performer_name.ilike.%${cleanSearch}%`
+      );
+    }
+  }
+
+  query = query.order('created_at', { ascending: false });
+
+  if (options?.page !== undefined && options?.pageSize !== undefined) {
+    const from = (options.page - 1) * options.pageSize;
+    const to = from + options.pageSize - 1;
+    query = query.range(from, to);
+  } else if (options?.pageSize !== undefined) {
+    query = query.limit(options.pageSize);
+  } else {
+    query = query.limit(50);
+  }
+
+  const { data, count, error } = await query;
+  if (error) return fail(error.message);
+  return ok({
+    rows: (data ?? []) as AuditLogRow[],
+    totalCount: count ?? (data?.length ?? 0),
+  });
+}
+
+const AUTHORIZED_AUDIT_ACTIONS = new Set([
+  'Account Created',
+  'Account Updated',
+  'Account Activated',
+  'Account Deactivated',
+  'Institutional Policy Updated',
+  'Student Profile Updated',
+  'Student Record Removed',
+  'Classroom Assigned',
+  'Classroom Unassigned',
+  'User Role Changed',
+  'Administrative Notice',
+]);
+
+/**
+ * Record a genuine audit log entry via the secure database RPC.
+ * Performer ID and role are strictly derived on the database from auth.uid()
+ * and public.profiles. Client-supplied identity fields are never trusted.
+ */
+export async function logAuditEvent(params: {
+  action: string;
+  targetResource: string;
+  details: string;
+  status?: 'success' | 'warning' | 'info' | 'error';
+}): Promise<Result<AuditLogRow>> {
+  let rpcAction = params.action.trim();
+  let rpcDetails = params.details;
+
+  if (!AUTHORIZED_AUDIT_ACTIONS.has(rpcAction)) {
+    if (rpcAction.includes('Account Created')) {
+      rpcAction = 'Account Created';
+    } else if (rpcAction.includes('Appointed') || rpcAction.includes('Allotted')) {
+      rpcAction = 'Classroom Assigned';
+    } else if (rpcAction.includes('Teacher Removed')) {
+      rpcAction = 'Classroom Unassigned';
+    } else {
+      rpcDetails = `[${rpcAction}] ${rpcDetails}`;
+      rpcAction = 'Administrative Notice';
+    }
+  }
+
+  const { data, error } = await supabase.rpc('log_audit_event', {
+    p_action: rpcAction,
+    p_target_resource: params.targetResource,
+    p_details: rpcDetails,
+    p_status: params.status || 'info',
+  });
+  if (error) return fail(error.message);
+  return ok(data as AuditLogRow);
+}
+
+/**
+ * Backward-compatible wrapper for recording audit logs.
+ * Routes directly to the secure database-side log_audit_event RPC.
+ */
+export async function insertAuditLog(log: {
+  action: string;
+  target_resource: string;
+  details: string;
+  status?: 'success' | 'warning' | 'info' | 'error';
+  performed_by?: string | null;
+  performer_name?: string;
+  performer_role?: string;
+}): Promise<Result<AuditLogRow>> {
+  return logAuditEvent({
+    action: log.action,
+    targetResource: log.target_resource,
+    details: log.details,
+    status: log.status,
+  });
+}
+
+// ─── Join Requests ────────────────────────────────────────────────────────────
+
+/**
+ * Submit a classroom join request via the secure RPC.
+ * The join_code is never exposed through a direct SELECT.
+ * Returns the UUID of the created (or existing) join_request.
+ */
+export async function requestClassroomJoin(joinCode: string): Promise<Result<string>> {
+  const { data, error } = await supabase.rpc('request_classroom_join', {
+    p_join_code: joinCode,
+  });
+  if (error) return fail(error.message);
+  return ok(data as string);
+}
+
+/**
+ * Approve or reject a pending join request (class teacher only via RPC).
+ */
+export async function respondToJoinRequest(
+  requestId: string,
+  decision: 'approved' | 'rejected'
+): Promise<Result<void>> {
+  const { error } = await supabase.rpc('respond_to_join_request', {
+    p_request_id: requestId,
+    p_decision: decision,
+  });
+  if (error) return fail(error.message);
+  return ok(undefined);
+}
+
+/** List pending join requests for classrooms the class teacher manages. */
+export async function listJoinRequests(classroomId?: string): Promise<Result<JoinRequestRow[]>> {
+  let query = supabase
+    .from('join_requests')
+    .select('id, classroom_id, student_id, status, requested_at, responded_at')
+    .order('requested_at', { ascending: false });
+  if (classroomId) query = query.eq('classroom_id', classroomId);
+  const { data, error } = await query;
+  if (error) return fail(error.message);
+  return ok((data ?? []) as JoinRequestRow[]);
+}
+
+/** List the current student's own join requests. */
+export async function listMyJoinRequests(): Promise<Result<JoinRequestRow[]>> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return fail('Not authenticated.');
+  const { data, error } = await supabase
+    .from('join_requests')
+    .select('id, classroom_id, student_id, status, requested_at, responded_at')
+    .eq('student_id', user.id)
+    .order('requested_at', { ascending: false });
+  if (error) return fail(error.message);
+  return ok((data ?? []) as JoinRequestRow[]);
+}
+
+// ─── Attendance Records ───────────────────────────────────────────────────────
+
+/** List attendance records for a subject on a specific date (teacher view). */
+export async function listAttendanceByDate(params: {
+  classroomId: string;
+  subjectId: string;
+  date: string;  // "YYYY-MM-DD"
+}): Promise<Result<AttendanceRecordRow[]>> {
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at')
+    .eq('classroom_id', params.classroomId)
+    .eq('subject_id', params.subjectId)
+    .eq('date_attended', params.date);
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** List all attendance records for an entire classroom or across all classrooms if omitted (Class Teacher / Admin view). */
+export async function listClassroomAttendance(
+  classroomId?: string
+): Promise<Result<AttendanceRecordRow[]>> {
+  let query = supabase
+    .from('attendance_records')
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at');
+  if (classroomId) {
+    query = query.eq('classroom_id', classroomId);
+  }
+  const { data, error } = await query.order('date_attended', { ascending: false });
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** List all attendance records across all classrooms (Admin global view). */
+export async function listAllAttendanceRecords(): Promise<Result<AttendanceRecordRow[]>> {
+  return listClassroomAttendance();
+}
+
+/** List a student's own attendance for a subject. */
+export async function listMyAttendance(params: {
+  classroomId: string;
+  subjectId: string;
+}): Promise<Result<AttendanceRecordRow[]>> {
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at')
+    .eq('classroom_id', params.classroomId)
+    .eq('subject_id', params.subjectId)
+    .order('date_attended');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** List all attendance records for the current student across all subjects. */
+export async function listMyAllAttendance(studentId?: string): Promise<Result<AttendanceRecordRow[]>> {
+  let targetId = studentId;
+  if (!targetId) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return fail('Not authenticated.');
+    targetId = user.id;
+  }
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at')
+    .eq('student_id', targetId)
+    .order('date_attended', { ascending: false });
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** List all attendance records for a specific classroom and subject (ordered by date descending). */
+export async function listSubjectAttendance(params: {
+  classroomId: string;
+  subjectId: string;
+}): Promise<Result<AttendanceRecordRow[]>> {
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at')
+    .eq('classroom_id', params.classroomId)
+    .eq('subject_id', params.subjectId)
+    .order('date_attended', { ascending: false });
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** Bulk-insert attendance records for a session (subject teacher only). */
+export async function insertAttendanceSession(
+  records: AttendanceRecordInsert[]
+): Promise<Result<AttendanceRecordRow[]>> {
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .insert(records)
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** Upsert attendance records for a session with conflict key (classroom_id, subject_id, date_attended, student_id) to support corrections and re-entry. */
+export async function upsertAttendanceRecords(
+  records: AttendanceRecordInsert[]
+): Promise<Result<AttendanceRecordRow[]>> {
+  if (records.length === 0) return ok([]);
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .upsert(records, { onConflict: 'classroom_id,subject_id,date_attended,student_id' })
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/** Update a single attendance record (subject teacher only). */
+export async function updateAttendanceRecord(
+  recordId: string,
+  present: boolean
+): Promise<Result<AttendanceRecordRow>> {
+  const { data, error } = await supabase
+    .from('attendance_records')
+    .update({ present })
+    .eq('id', recordId)
+    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as AttendanceRecordRow);
+}
+
+// ─── IA Marks ─────────────────────────────────────────────────────────────────
+
+/** List IA marks for a subject and IA number (teacher view). */
+export async function listIAMarks(params: {
+  classroomId: string;
+  subjectId: string;
+  iaNumber?: number;
+}): Promise<Result<IAMarkRow[]>> {
+  let query = supabase
+    .from('ia_marks')
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .eq('classroom_id', params.classroomId)
+    .eq('subject_id', params.subjectId);
+  if (params.iaNumber !== undefined) query = query.eq('ia_number', params.iaNumber);
+  const { data, error } = await query;
+  if (error) return fail(error.message);
+  return ok((data ?? []) as IAMarkRow[]);
+}
+
+/** List all IA marks for an entire classroom or across all classrooms if omitted (Class Teacher / Admin view). */
+export async function listClassroomIAMarks(
+  classroomId?: string
+): Promise<Result<IAMarkRow[]>> {
+  let query = supabase
+    .from('ia_marks')
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at');
+  if (classroomId) {
+    query = query.eq('classroom_id', classroomId);
+  }
+  const { data, error } = await query.order('subject_id').order('ia_number');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as IAMarkRow[]);
+}
+
+/** List all IA marks across all classrooms (Admin global view). */
+export async function listAllIAMarks(): Promise<Result<IAMarkRow[]>> {
+  return listClassroomIAMarks();
+}
+
+/** List the current student's own IA marks. */
+export async function listMyIAMarks(classroomId: string): Promise<Result<IAMarkRow[]>> {
+  const { data, error } = await supabase
+    .from('ia_marks')
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .eq('classroom_id', classroomId)
+    .order('subject_id')
+    .order('ia_number');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as IAMarkRow[]);
+}
+
+/** List all IA marks for the current student across all classrooms. */
+export async function listMyAllIAMarks(studentId?: string): Promise<Result<IAMarkRow[]>> {
+  let targetId = studentId;
+  if (!targetId) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return fail('Not authenticated.');
+    targetId = user.id;
+  }
+  const { data, error } = await supabase
+    .from('ia_marks')
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .eq('student_id', targetId)
+    .order('subject_id')
+    .order('ia_number');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as IAMarkRow[]);
+}
+
+/** Bulk-insert IA marks (subject teacher only). */
+export async function insertIAMarks(records: IAMarkInsert[]): Promise<Result<IAMarkRow[]>> {
+  const { data, error } = await supabase
+    .from('ia_marks')
+    .insert(records)
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as IAMarkRow[]);
+}
+
+/** Bulk-upsert IA marks with conflict key (classroom_id, subject_id, ia_number, student_id). */
+export async function upsertIAMarks(records: IAMarkInsert[]): Promise<Result<IAMarkRow[]>> {
+  if (records.length === 0) return ok([]);
+  const { data, error } = await supabase
+    .from('ia_marks')
+    .upsert(records, { onConflict: 'classroom_id,subject_id,ia_number,student_id' })
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as IAMarkRow[]);
+}
+
+/** Update a single IA mark (subject teacher only). */
+export async function updateIAMark(
+  markId: string,
+  marksObtained: number
+): Promise<Result<IAMarkRow>> {
+  const { data, error } = await supabase
+    .from('ia_marks')
+    .update({ marks_obtained: marksObtained })
+    .eq('id', markId)
+    .select('id, classroom_id, subject_id, ia_number, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as IAMarkRow);
+}
+
+// ─── Assignment Marks ─────────────────────────────────────────────────────────
+
+/** List assignment marks for a subject (teacher view). */
+export async function listAssignmentMarks(params: {
+  classroomId: string;
+  subjectId: string;
+  assignmentNo?: number;
+}): Promise<Result<AssignmentMarkRow[]>> {
+  let query = supabase
+    .from('assignment_marks')
+    .select('id, classroom_id, subject_id, assignment_no, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .eq('classroom_id', params.classroomId)
+    .eq('subject_id', params.subjectId);
+  if (params.assignmentNo !== undefined) query = query.eq('assignment_no', params.assignmentNo);
+  const { data, error } = await query;
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AssignmentMarkRow[]);
+}
+
+/** List all assignment marks for an entire classroom (Class Teacher / Admin view). */
+export async function listClassroomAssignmentMarks(
+  classroomId: string
+): Promise<Result<AssignmentMarkRow[]>> {
+  const { data, error } = await supabase
+    .from('assignment_marks')
+    .select('id, classroom_id, subject_id, assignment_no, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .eq('classroom_id', classroomId)
+    .order('subject_id')
+    .order('assignment_no');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AssignmentMarkRow[]);
+}
+
+/** List the current student's own assignment marks. */
+export async function listMyAssignmentMarks(classroomId: string): Promise<Result<AssignmentMarkRow[]>> {
+  const { data, error } = await supabase
+    .from('assignment_marks')
+    .select('id, classroom_id, subject_id, assignment_no, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .eq('classroom_id', classroomId)
+    .order('subject_id')
+    .order('assignment_no');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AssignmentMarkRow[]);
+}
+
+/** Bulk-insert assignment marks (subject teacher only). */
+export async function insertAssignmentMarks(records: AssignmentMarkInsert[]): Promise<Result<AssignmentMarkRow[]>> {
+  const { data, error } = await supabase
+    .from('assignment_marks')
+    .insert(records)
+    .select('id, classroom_id, subject_id, assignment_no, max_marks, student_id, marks_obtained, entered_by, entered_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AssignmentMarkRow[]);
+}
+
+/** Bulk-upsert assignment marks with conflict key (classroom_id, subject_id, assignment_no, student_id). */
+export async function upsertAssignmentMarks(records: AssignmentMarkInsert[]): Promise<Result<AssignmentMarkRow[]>> {
+  if (records.length === 0) return ok([]);
+  const { data, error } = await supabase
+    .from('assignment_marks')
+    .upsert(records, { onConflict: 'classroom_id,subject_id,assignment_no,student_id' })
+    .select('id, classroom_id, subject_id, assignment_no, max_marks, student_id, marks_obtained, entered_by, entered_at');
+  if (error) return fail(error.message);
+  return ok((data ?? []) as AssignmentMarkRow[]);
+}
+
+/** Update a single assignment mark (subject teacher only). */
+export async function updateAssignmentMark(
+  markId: string,
+  marksObtained: number
+): Promise<Result<AssignmentMarkRow>> {
+  const { data, error } = await supabase
+    .from('assignment_marks')
+    .update({ marks_obtained: marksObtained })
+    .eq('id', markId)
+    .select('id, classroom_id, subject_id, assignment_no, max_marks, student_id, marks_obtained, entered_by, entered_at')
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as AssignmentMarkRow);
+}
+
+// ─── Utility helpers ──────────────────────────────────────────────────────────
+
+/**
+ * Compute attendance percentage for a student across all attendance records.
+ * Returns { attended, total, percentage }.
+ */
+export function computeAttendanceSummary(records: AttendanceRecordRow[]) {
+  const total = records.length;
+  const attended = records.filter((r) => r.present).length;
+  const percentage = total === 0 ? 0 : Math.round((attended / total) * 1000) / 10;
+  return { attended, total, percentage };
+}
+
+// ─── Student Correction Requests (Disputes) ───────────────────────────────────
+
+/**
+ * Submit a new student correction request.
+ * RLS enforces:
+ *  - Must be authenticated student
+ *  - Student must be enrolled in classroom
+ *  - Subject must belong to classroom
+ *  - Status is forced to 'pending'
+ */
+export async function submitCorrectionRequest(
+  record: CorrectionRequestInsert
+): Promise<Result<CorrectionRequestRow>> {
+  const { data, error } = await (supabase.from('correction_requests') as any)
+    .insert([record])
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as unknown as CorrectionRequestRow);
+}
+
+/**
+ * List all correction requests submitted by a specific student.
+ */
+export async function listStudentCorrectionRequests(studentId: string): Promise<Result<any[]>> {
+  const { data, error } = await (supabase.from('correction_requests') as any)
+    .select(`
+      id,
+      classroom_id,
+      subject_id,
+      student_id,
+      request_type,
+      item_reference,
+      original_value,
+      requested_value,
+      reason,
+      status,
+      created_at,
+      reviewed_by,
+      reviewed_at,
+      resolution_note,
+      subjects:subject_id (id, code, name),
+      classrooms:classroom_id (id, name, semester, section)
+    `)
+    .eq('student_id', studentId)
+    .order('created_at', { ascending: false });
+
+  if (error) return fail(error.message);
+  return ok(data ?? []);
+}
+
+/**
+ * List correction requests for a Subject Teacher.
+ * RLS automatically scopes records to classrooms and subjects assigned to caller.
+ */
+export async function listSubjectTeacherCorrectionRequests(params?: {
+  classroomId?: string;
+  subjectId?: string;
+}): Promise<Result<any[]>> {
+  let query = (supabase.from('correction_requests') as any)
+    .select(`
+      id,
+      classroom_id,
+      subject_id,
+      student_id,
+      request_type,
+      item_reference,
+      original_value,
+      requested_value,
+      reason,
+      status,
+      created_at,
+      reviewed_by,
+      reviewed_at,
+      resolution_note,
+      subjects:subject_id (id, code, name),
+      classrooms:classroom_id (id, name, semester, section),
+      profiles:student_id (id, display_name, usn, avatar_url)
+    `)
+    .order('created_at', { ascending: false });
+
+  if (params?.classroomId) {
+    query = query.eq('classroom_id', params.classroomId);
+  }
+  if (params?.subjectId) {
+    query = query.eq('subject_id', params.subjectId);
+  }
+
+  const { data, error } = await query;
+  if (error) return fail(error.message);
+  return ok(data ?? []);
+}
+
+/**
+ * Subject Teacher adjudication RPC call.
+ * Updates status, records reviewer profile id, reviewed_at timestamp, and resolution note.
+ */
+export async function respondToCorrectionRequest(
+  requestId: string,
+  decision: 'approved' | 'rejected',
+  note: string
+): Promise<Result<void>> {
+  if (!note || !note.trim()) {
+    return fail('A non-empty resolution note is required');
+  }
+  const { error } = await (supabase.rpc as any)('respond_to_correction_request', {
+    p_request_id: requestId,
+    p_decision: decision,
+    p_note: note.trim(),
+  });
+  if (error) return fail(error.message);
+  return ok(undefined);
+}
+
+/**
+ * Fetch subjects assigned to a student's classroom.
+ */
+export async function listClassroomSubjectsForStudent(
+  classroomId: string
+): Promise<Result<any[]>> {
+  const { data, error } = await supabase
+    .from('subject_teacher_assignments')
+    .select(`
+      classroom_id,
+      subject_id,
+      teacher_id,
+      subjects:subject_id (id, code, name)
+    `)
+    .eq('classroom_id', classroomId);
+
+  if (error) return fail(error.message);
+  return ok(data ?? []);
+}
+
+// ─── Phase 6: Admin Management & Academic Configuration APIs ─────────────────
+
+export interface CreatedClassroomResult {
+  id: string;
+  name: string;
+  semester: string;
+  section: string;
+  academic_year: string;
+  join_code: string;
+  status: string;
+  class_teacher_id?: string | null;
+}
+
+/**
+ * Toggle or update account status (active, suspended, inactive).
+ * Administrator-only operation executed via admin_toggle_user_status RPC.
+ */
+export async function adminToggleUserStatus(
+  targetUserId: string,
+  newStatus: 'active' | 'suspended' | 'inactive'
+): Promise<Result<ProfileRow>> {
+  const { data, error } = await supabase.rpc('admin_toggle_user_status', {
+    p_target_user_id: targetUserId,
+    p_new_status: newStatus,
+  });
+  if (error) return fail(error.message);
+  return ok(normalizeProfileRow(data));
+}
+
+/**
+ * Create a new classroom with auto join_code generation and optional class teacher assignment.
+ * Administrator-only operation executed via admin_create_classroom RPC.
+ */
+export async function adminCreateClassroom(params: {
+  name: string;
+  semester: string;
+  section: string;
+  academicYear: string;
+  joinCode?: string;
+  classTeacherId?: string;
+}): Promise<Result<CreatedClassroomResult>> {
+  const { data, error } = await supabase.rpc('admin_create_classroom', {
+    p_name: params.name,
+    p_semester: params.semester,
+    p_section: params.section,
+    p_academic_year: params.academicYear,
+    p_join_code: params.joinCode ?? null,
+    p_class_teacher_id: params.classTeacherId ?? null,
+  });
+  if (error) return fail(error.message);
+  return ok(data as unknown as CreatedClassroomResult);
+}
+
+/**
+ * Create a new subject with format validation and unique code check.
+ * Administrator-only operation executed via admin_create_subject RPC.
+ */
+export async function adminCreateSubject(params: {
+  name: string;
+  code: string;
+}): Promise<Result<SubjectRow>> {
+  const { data, error } = await supabase.rpc('admin_create_subject', {
+    p_name: params.name,
+    p_code: params.code,
+  });
+  if (error) return fail(error.message);
+  return ok(data as SubjectRow);
+}
+
+/**
+ * Allot a subject teacher to a classroom and subject.
+ * Administrator-only operation executed via admin_assign_subject_teacher RPC.
+ */
+export async function adminAssignSubjectTeacher(
+  classroomId: string,
+  subjectId: string,
+  teacherId: string
+): Promise<Result<SubjectTeacherAssignmentRow>> {
+  const { data, error } = await supabase.rpc('admin_assign_subject_teacher', {
+    p_classroom_id: classroomId,
+    p_subject_id: subjectId,
+    p_teacher_id: teacherId,
+  });
+  if (error) return fail(error.message);
+  return ok(data as SubjectTeacherAssignmentRow);
+}
+
+/**
+ * Remove a subject teacher assignment.
+ * Administrator-only operation executed via admin_remove_subject_teacher RPC.
+ */
+export async function adminRemoveSubjectTeacher(
+  classroomId: string,
+  subjectId: string,
+  teacherId: string
+): Promise<Result<boolean>> {
+  const { data, error } = await supabase.rpc('admin_remove_subject_teacher', {
+    p_classroom_id: classroomId,
+    p_subject_id: subjectId,
+    p_teacher_id: teacherId,
+  });
+  if (error) return fail(error.message);
+  return ok(Boolean(data));
+}
+
+/**
+ * Fetch institutional academic configuration singleton.
+ * Accessible to all authenticated users.
+ */
+export async function fetchAcademicConfig(): Promise<Result<AcademicConfigRow>> {
+  const { data, error } = await supabase
+    .from('academic_config')
+    .select('*')
+    .eq('id', 1)
+    .single();
+  if (error) return fail(error.message);
+  return ok(data as AcademicConfigRow);
+}
+
+/**
+ * Update academic configuration parameters via secure admin RPC.
+ * Administrator-only operation.
+ */
+export async function adminUpdateAcademicConfig(
+  params: Partial<AcademicConfigRow>
+): Promise<Result<AcademicConfigRow>> {
+  const { data, error } = await supabase.rpc('admin_update_academic_config', {
+    p_min_attendance_percent: params.min_attendance_percent ?? null,
+    p_attendance_warning_percent: params.attendance_warning_percent ?? null,
+    p_attendance_critical_percent: params.attendance_critical_percent ?? null,
+    p_ia_warning_threshold_percent: params.ia_warning_threshold_percent ?? null,
+    p_academic_year: params.academic_year ?? null,
+    p_semester_type: params.semester_type ?? null,
+    p_alert_evaluation_frequency: params.alert_evaluation_frequency ?? null,
+    p_auto_notify_mentors: params.auto_notify_mentors ?? null,
+  });
+  if (error) return fail(error.message);
+  return ok(data as AcademicConfigRow);
+}
