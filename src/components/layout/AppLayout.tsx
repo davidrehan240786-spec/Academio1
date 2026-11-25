@@ -18,6 +18,7 @@ import {
   X,
   Shield,
   CheckCircle2,
+  CheckCheck,
   AlertCircle,
   Award,
   CalendarCheck,
@@ -50,6 +51,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
     colleges,
     alerts,
     announcements,
+    announcementsLoading,
+    announcementsError,
+    fetchAnnouncements,
+    notifications,
+    notificationsLoading,
+    notificationsError,
+    unreadNotificationsCount,
+    fetchNotifications,
+    markNotificationRead,
+    markAllNotificationsRead,
     auditLogs,
     toasts,
     dismissToast,
@@ -64,7 +75,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [notificationTab, setNotificationTab] = useState<'alerts' | 'audit'>('alerts');
+  const [notificationTab, setNotificationTab] = useState<'alerts' | 'notices' | 'audit'>('alerts');
   const [navHistory, setNavHistory] = useState<string[]>(['dashboard']);
 
   useEffect(() => {
@@ -401,7 +412,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                 aria-label="Notifications"
               >
                 <Bell size={15} />
-                {visibleAlerts.length > 0 && (
+                {(isSupabaseConfigured ? unreadNotificationsCount > 0 : visibleAlerts.length > 0) && (
                   <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-500 rounded-full ring-2 ring-white" />
                 )}
               </button>
@@ -421,7 +432,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                       <div className="flex items-center gap-1">
                         {notificationTab === 'alerts' ? (
                           <span className="text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200 px-2 py-0.5 rounded-full">
-                            {visibleAlerts.filter((a) => a.severity === 'critical').length} Critical
+                            {isSupabaseConfigured
+                              ? notifications.filter((n) => n.severity === 'critical').length
+                              : visibleAlerts.filter((a) => a.severity === 'critical').length} Critical
+                          </span>
+                        ) : notificationTab === 'notices' ? (
+                          <span className="text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full">
+                            {announcements.length} Notices
                           </span>
                         ) : (
                           <span className="text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded-full">
@@ -441,52 +458,189 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                             : 'text-gray-500 hover:text-black'
                         }`}
                       >
-                        Alerts & Notices ({visibleAlerts.length})
+                        Alerts ({isSupabaseConfigured ? notifications.length : visibleAlerts.length})
                       </button>
                       <button
-                        onClick={() => setNotificationTab('audit')}
-                        className={`flex-1 py-1 rounded-lg text-xs font-bold transition-all text-center flex items-center justify-center gap-1 ${
-                          notificationTab === 'audit'
+                        onClick={() => setNotificationTab('notices')}
+                        className={`flex-1 py-1 rounded-lg text-xs font-bold transition-all text-center ${
+                          notificationTab === 'notices'
                             ? 'bg-white text-black shadow-2xs'
                             : 'text-gray-500 hover:text-black'
                         }`}
                       >
-                        <History size={12} className={notificationTab === 'audit' ? 'text-purple-600' : ''} />
-                        Audit Logs ({auditLogs.length})
+                        Notices ({announcements.length})
                       </button>
+                      {currentRole === 'admin' && (
+                        <button
+                          onClick={() => setNotificationTab('audit')}
+                          className={`flex-1 py-1 rounded-lg text-xs font-bold transition-all text-center flex items-center justify-center gap-1 ${
+                            notificationTab === 'audit'
+                              ? 'bg-white text-black shadow-2xs'
+                              : 'text-gray-500 hover:text-black'
+                          }`}
+                        >
+                          <History size={12} className={notificationTab === 'audit' ? 'text-purple-600' : ''} />
+                          Audit ({auditLogs.length})
+                        </button>
+                      )}
                     </div>
 
-                    {/* Tab 1: Alerts & Notices */}
+                    {/* Tab 1: Alerts */}
                     {notificationTab === 'alerts' && (
                       <div className="py-1 space-y-2 max-h-72 overflow-y-auto">
-                        {visibleAlerts.length === 0 ? (
-                          <div className="p-4 text-center text-xs text-gray-400">
-                            No active academic alerts or advisories.
+                        {isSupabaseConfigured && (
+                          <div className="flex items-center justify-between px-1 pb-1 text-[11px] text-slate-500 border-b border-gray-100">
+                            <span>{unreadNotificationsCount} unread</span>
+                            {unreadNotificationsCount > 0 && (
+                              <button
+                                onClick={() => markAllNotificationsRead()}
+                                className="text-[10px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCheck size={12} />
+                                Mark all read
+                              </button>
+                            )}
                           </div>
-                        ) : (
-                          visibleAlerts.slice(0, 3).map((alert) => (
-                            <div key={alert.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-xs text-left">
-                              <div className="flex items-center justify-between mb-1">
-                                <span className="font-bold text-gray-900 truncate">{alert.title}</span>
-                                <span className="text-[9px] font-bold text-rose-600 uppercase tracking-wider">
-                                  {alert.severity}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-gray-500 line-clamp-2">{alert.reason}</p>
-                              <p className="text-[10px] text-gray-400 mt-1">{alert.studentName} ({alert.studentUsn})</p>
-                            </div>
-                          ))
                         )}
-                        {announcements.slice(0, 1).map((ann) => (
-                          <div key={ann.id} className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-100 text-xs text-left">
-                            <p className="font-bold text-blue-900 truncate">{ann.title}</p>
-                            <p className="text-[11px] text-blue-700/80 line-clamp-2">{ann.content}</p>
+
+                        {isSupabaseConfigured && notificationsLoading && notifications.length === 0 && (
+                          <div className="p-4 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                            <span className="w-2.5 h-2.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                            <span>Loading alerts from cloud...</span>
                           </div>
-                        ))}
+                        )}
+
+                        {isSupabaseConfigured && notificationsError && (
+                          <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-100 text-[11px] text-rose-700 flex items-center justify-between">
+                            <span>Notice: {notificationsError}</span>
+                            <button
+                              onClick={() => fetchNotifications()}
+                              className="font-bold underline text-[10px]"
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        )}
+
+                        {isSupabaseConfigured ? (
+                          notifications.length === 0 && !notificationsLoading ? (
+                            <div className="p-4 text-center text-xs text-gray-400">
+                              No active academic alerts or notifications.
+                            </div>
+                          ) : (
+                            notifications.slice(0, 6).map((notif) => (
+                              <div
+                                key={notif.id}
+                                onClick={() => !notif.isRead && markNotificationRead(notif.id)}
+                                className={`p-2.5 rounded-xl border text-xs text-left transition-colors cursor-pointer ${
+                                  notif.isRead
+                                    ? 'bg-gray-50/70 border-gray-100 text-slate-600'
+                                    : 'bg-rose-50/40 border-rose-200/80 text-gray-900 shadow-2xs'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between mb-1 gap-1">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {!notif.isRead && (
+                                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                                    )}
+                                    <span className={`truncate ${notif.isRead ? 'font-medium text-slate-700' : 'font-bold text-slate-900'}`}>
+                                      {notif.title}
+                                    </span>
+                                  </div>
+                                  <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded-full border shrink-0 ${
+                                    notif.severity === 'critical'
+                                      ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                      : notif.severity === 'high'
+                                      ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                      : notif.severity === 'normal'
+                                      ? 'bg-blue-100 text-blue-700 border-blue-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}>
+                                    {notif.severity}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-gray-500 line-clamp-2">{notif.message}</p>
+                                <div className="flex items-center justify-between text-[10px] text-gray-400 mt-1 pt-1 border-t border-gray-100/60">
+                                  <span>{notif.subjectName || notif.classroomName || 'System Advisory'}</span>
+                                  <span>{notif.createdAt ? new Date(notif.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }) : ''}</span>
+                                </div>
+                              </div>
+                            ))
+                          )
+                        ) : (
+                          visibleAlerts.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-gray-400">
+                              No active academic alerts or advisories.
+                            </div>
+                          ) : (
+                            visibleAlerts.slice(0, 5).map((alert) => (
+                              <div key={alert.id} className="p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-xs text-left">
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="font-bold text-gray-900 truncate">{alert.title}</span>
+                                  <span className="text-[9px] font-bold text-rose-600 uppercase tracking-wider">
+                                    {alert.severity}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-gray-500 line-clamp-2">{alert.reason}</p>
+                                <p className="text-[10px] text-gray-400 mt-1">{alert.studentName} ({alert.studentUsn})</p>
+                              </div>
+                            ))
+                          )
+                        )}
                       </div>
                     )}
 
-                    {/* Tab 2: Audit Logs */}
+                    {/* Tab 2: Announcements & Notices */}
+                    {notificationTab === 'notices' && (
+                      <div className="py-1 space-y-2 max-h-72 overflow-y-auto">
+                        {announcementsLoading && announcements.length === 0 && (
+                          <div className="p-4 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                            <span className="w-2.5 h-2.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                            <span>Loading notices from cloud...</span>
+                          </div>
+                        )}
+                        {announcementsError && (
+                          <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-100 text-[11px] text-rose-700 flex items-center justify-between">
+                            <span>Notice: {announcementsError}</span>
+                            <button
+                              onClick={() => fetchAnnouncements()}
+                              className="font-bold underline text-[10px]"
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        )}
+                        {!announcementsLoading && announcements.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-gray-400">
+                            No active announcements or circulars.
+                          </div>
+                        ) : (
+                          announcements.slice(0, 4).map((ann) => (
+                            <div key={ann.id} className="p-2.5 rounded-xl bg-blue-50/60 border border-blue-100 text-xs text-left space-y-1">
+                              <div className="flex items-center justify-between gap-1">
+                                <p className="font-bold text-blue-900 truncate">{ann.title}</p>
+                                <span className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-full border ${
+                                  ann.priority === 'urgent'
+                                    ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                    : ann.priority === 'high'
+                                    ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                    : 'bg-blue-100 text-blue-700 border-blue-200'
+                                }`}>
+                                  {ann.priority}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-blue-800/80 line-clamp-2">{ann.content}</p>
+                              <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-blue-100/60">
+                                <span>{ann.authorName}</span>
+                                <span>{ann.date || ann.createdAt?.split('T')[0]}</span>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    {/* Tab 3: Audit Logs */}
                     {notificationTab === 'audit' && (
                       <div className="py-1 space-y-2 max-h-72 overflow-y-auto">
                         {auditLogs.slice(0, 5).map((log) => (
@@ -524,6 +678,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                         >
                           View All Alerts
                         </button>
+                      ) : notificationTab === 'notices' ? (
+                        <button
+                          onClick={() => {
+                            setCurrentPage('announcements');
+                            setIsNotificationsOpen(false);
+                          }}
+                          className="text-blue-600 font-bold hover:underline"
+                        >
+                          Open Announcements Board
+                        </button>
                       ) : (
                         <button
                           onClick={() => {
@@ -536,12 +700,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                         </button>
                       )}
                       <div className="flex items-center gap-2">
-                        {notificationTab === 'alerts' && (
+                        {notificationTab !== 'notices' && (
                           <button
-                            onClick={() => setNotificationTab('audit')}
-                            className="text-purple-700 font-semibold hover:underline flex items-center gap-1"
+                            onClick={() => {
+                              setCurrentPage('announcements');
+                              setIsNotificationsOpen(false);
+                            }}
+                            className="text-blue-600 font-semibold hover:underline"
                           >
-                            <History size={11} /> Audit Logs
+                            All Notices
                           </button>
                         )}
                         <button

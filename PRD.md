@@ -131,9 +131,13 @@ Academio models academic regulations in accordance with typical VTU autonomy and
 | Component | Status | Reality Notes |
 | :--- | :--- | :--- |
 | **Role-Based Views (4 Roles)** | Implemented | Admin, Class Teacher, Subject Teacher, and Student views fully built in React. |
-| **Supabase Core Schema** | Implemented | Migrations 001, 002, and 003 define 10 tables, 1 public view, RLS policies, and triggers. |
-| **Student Public Signup** | Implemented | Restricts role to `student`, captures display name & department. |
+| **Supabase Core Schema** | Implemented | Migrations 001–010 define core tables, profile hardening, audit logs, and correction requests. |
+| **Announcements & Circulars (Phase 2.1)** | Implemented | Migration 011 defines `public.announcements` with role targeting, priorities, and tenant boundaries. |
+| **Persistent Alerts & Notifications (Phase 2.2)** | Implemented | Migration 012 defines `public.notifications` with student isolation and read-status tracking. |
+| **Assignments & Submissions (Phase 2.3)** | Implemented | Migration 013 defines `public.assignments`, `public.assignment_submissions`, and private Supabase Storage bucket `assignments`. |
+| **Student Public Signup** | Implemented | Restricts role to `student`, captures display name & department; hardened via Migration 005. |
 | **Dedicated Verification Screen** | Implemented | Displays email, resend button with 60s cooldown, handles PKCE auth code exchange. |
-| **Email Verification in Cloud** | In Progress / Blocked | Requires verification of Cloud SMTP / redirect URL settings in Supabase dashboard. |
-| **Postgres Persistence of Alerts & Logs** | Partially Implemented | Frontend maintains state in `AppContext` and mock data; Postgres schema pending future migration for `academic_alerts`, `announcements`, and `audit_logs`. |
+| **Supabase Cloud Execution** | Manual Step | Migrations 001–013 and Storage bucket require manual execution/creation in the Supabase Cloud dashboard by the user. |
+| **Automated Attendance Intelligence** | Planned | Background triggers / Edge Functions to automatically evaluate <75% attendance thresholds into notifications. |
+| **VTU Form A PDF Generator** | Planned | Official attendance condonation export report engine. |
 

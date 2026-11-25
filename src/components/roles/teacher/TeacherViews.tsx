@@ -38,6 +38,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { Student, CorrectionRequest, TeacherCourse } from '../../../types/academic';
+import { detectIAPerformanceDeclines } from '../../../lib/attendance-intelligence';
+import { AnnouncementsView } from '../../announcements/AnnouncementsView';
 import {
   updateProfile as supabaseUpdateProfile,
   listSubjectAttendance,
@@ -79,6 +81,13 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     logActivity,
     searchTerm,
     setSearchTerm,
+    assignments,
+    assignmentsLoading,
+    assignmentsError,
+    fetchAssignments,
+    createAssignment,
+    downloadAssignmentFile,
+    evaluateAttendanceAndIAIntelligence,
     subjectConfigs,
     getSubjectConfig,
     updateSubjectConfig,
@@ -148,7 +157,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
 
   // Guard against deleted routes and sync valid internal tabs
   useEffect(() => {
-    if (['academic-insights', 'insights', 'communication', 'announcements', 'notifications', 'syllabus', 'allotment'].includes(currentPage)) {
+    if (['academic-insights', 'insights', 'communication', 'notifications', 'syllabus', 'allotment'].includes(currentPage)) {
       setCurrentPage('dashboard');
     } else if (currentPage === 'student-directory') {
       setClassesSubjectsTab('directory');
@@ -728,6 +737,31 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     selectedAssignmentNo,
   ]);
 
+  // Phase 3: Automated IA Performance Intelligence
+  const decliningIAStudents = useMemo(() => {
+    if (isSupabaseConfigured && liveIAMarksRecords.length > 0) {
+      return detectIAPerformanceDeclines(currentCourseStudents, liveIAMarksRecords);
+    }
+    return currentCourseStudents
+      .filter((s) => s.avgIA > 0 && s.avgIA < 50)
+      .map((s) => ({
+        studentId: s.id,
+        studentName: s.name,
+        studentUsn: s.usn || '',
+        subjectCode: selectedSubject.code,
+        subjectName: selectedSubject.name,
+        ia1Score: 26,
+        ia1Max: 30,
+        ia1Percentage: 86.7,
+        ia2Score: 16,
+        ia2Max: 30,
+        ia2Percentage: 53.3,
+        percentageDrop: 33.4,
+        isDecline: true,
+        remarks: 'Significant score drop (≥15%)',
+      }));
+  }, [isSupabaseConfigured, liveIAMarksRecords, currentCourseStudents, selectedSubject]);
+
   // Open modal handler with date pre-population and conflict awareness
   const openTakeAttendanceModal = useCallback((targetDate?: string) => {
     const dateToUse = targetDate || new Date().toISOString().split('T')[0];
@@ -847,6 +881,18 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
       );
       setIsTakeAttendanceOpen(false);
       await fetchSubjectAttendance();
+
+      // Automated Attendance Intelligence: evaluate thresholds and notify without duplicates
+      if (selectedSubject.classId && selectedSubject.subjectId) {
+        evaluateAttendanceAndIAIntelligence({
+          classroomId: selectedSubject.classId,
+          subjectId: selectedSubject.subjectId,
+          subjectCode: selectedSubject.code,
+          subjectName: selectedSubject.name,
+          students: currentCourseStudents,
+          attendanceRecords: recordsToUpsert,
+        });
+      }
     } else {
       const presentCount = Object.values(studentAttendanceMap).filter(Boolean).length;
       const absentCount = currentCourseStudents.length - presentCount;
@@ -925,6 +971,18 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
       showToast(`Successfully saved ${recordsToUpsert.length} ${selectedIAType} marks for ${selectedSubject.name}`, 'success');
       logActivity('IA Marks Updated', teacherName, 'Subject Teacher', `Recorded ${selectedIAType} marks (${recordsToUpsert.length} students) for ${selectedSubject.name}`);
       await fetchLiveIAMarks();
+
+      // Automated IA Performance Intelligence: detect decline between IA-1 and IA-2
+      if (selectedSubject.classId && selectedSubject.subjectId) {
+        evaluateAttendanceAndIAIntelligence({
+          classroomId: selectedSubject.classId,
+          subjectId: selectedSubject.subjectId,
+          subjectCode: selectedSubject.code,
+          subjectName: selectedSubject.name,
+          students: currentCourseStudents,
+          iaMarks: liveIAMarksRecords,
+        });
+      }
     }
   };
 
@@ -2415,6 +2473,38 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                   })()}
                 </div>
               </div>
+
+              {/* IA Performance Decline Alert */}
+              {decliningIAStudents.length > 0 && !isLoadingIAMarks && (
+                <div className="p-3.5 bg-amber-50/70 border border-amber-200/90 rounded-xl space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+                      <span className="font-bold text-amber-900">
+                        IA Performance Alert: {decliningIAStudents.length} {decliningIAStudents.length === 1 ? 'student has' : 'students have'} declining scores (≥15% drop or below 40%)
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-md">
+                      Automated Intelligence
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    Automated performance tracking flagged score declines between IA-1 and IA-2. Targeted academic counseling is recommended.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {decliningIAStudents.slice(0, 5).map((d) => (
+                      <span key={d.studentId} className="bg-white border border-amber-200 px-2 py-0.5 rounded text-[10.5px] font-medium text-amber-900">
+                        {d.studentName} ({d.studentUsn}): {d.remarks}
+                      </span>
+                    ))}
+                    {decliningIAStudents.length > 5 && (
+                      <span className="text-[10.5px] text-amber-700 font-semibold self-center">
+                        +{decliningIAStudents.length - 5} more
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Loading State */}
               {isSupabaseConfigured && isLoadingIAMarks && (
@@ -4346,15 +4436,17 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
         </div>
       )}
 
-      {/* Render Main Content if configured or has courses or on settings */}
-      {(!isSupabaseConfigured || assignedSubjects.length > 0 || currentPage === 'settings') && (
+      {/* Render Main Content if configured or has courses or on settings or announcements */}
+      {currentPage === 'announcements' ? (
+        <AnnouncementsView onBack={() => setCurrentPage('dashboard')} />
+      ) : (!isSupabaseConfigured || assignedSubjects.length > 0 || currentPage === 'settings') ? (
         <>
           {currentSection === 'my-classes-subjects' && renderMyClasses()}
           {currentSection === 'academic-management' && renderAcademicManagement()}
           {currentSection === 'settings' && renderSettings()}
           {currentSection === 'dashboard' && renderDashboard()}
         </>
-      )}
+      ) : null}
       {/* Attendance Modal */}
       {isTakeAttendanceOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">

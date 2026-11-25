@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="acadGrad512" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090d16" />
+      <stop offset="50%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="accentGrad512" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+  </defs>
+  <!-- Background Rounded Rect -->
+  <rect width="512" height="512" rx="112" fill="url(#acadGrad512)" />
+  <!-- Academic Shield / Crest Outer -->
+  <path d="M256 96 L384 148 V272 C384 346 325 404 256 424 C187 404 128 346 128 272 V148 Z" fill="none" stroke="url(#accentGrad512)" stroke-width="16" stroke-linejoin="round" />
+  <!-- Graduation Cap Insignia -->
+  <polygon points="256,164 364,212 256,260 148,212" fill="url(#accentGrad512)" opacity="0.95" />
+  <path d="M192 234 V298 C192 318 221 334 256 334 C291 334 320 318 320 298 V234" fill="none" stroke="#f8fafc" stroke-width="13" stroke-linecap="round" />
+  <line x1="364" y1="212" x2="364" y2="304" stroke="#f8fafc" stroke-width="10" stroke-linecap="round" />
+  <circle cx="364" cy="312" r="10" fill="#38bdf8" />
+</svg>

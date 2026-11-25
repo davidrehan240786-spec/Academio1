@@ -21,7 +21,9 @@ import {
   AlertCircle,
   Mail,
   RefreshCw,
-  Clock
+  Clock,
+  KeyRound,
+  Lock
 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useApp } from "../../context/AppContext";
@@ -198,6 +200,8 @@ const DEPARTMENT_OPTIONS = [
   "Cyber Security (CS)",
 ] as const;
 
+export type LoginTabType = 'signin' | 'register' | 'verify-email' | 'forgot-password' | 'reset-password';
+
 export function AnimatedLoginPage({ 
   onLoginSuccess,
   onBack
@@ -205,8 +209,18 @@ export function AnimatedLoginPage({
   onLoginSuccess: () => void;
   onBack?: () => void;
 }) {
-  const { setCurrentRole, login, register, isSupabaseConfigured, resendVerification } = useApp();
-  const [tab, setTab] = useState<'signin' | 'register' | 'verify-email'>('signin');
+  const {
+    setCurrentRole,
+    login,
+    register,
+    isSupabaseConfigured,
+    resendVerification,
+    isPasswordRecovery,
+    setIsPasswordRecovery,
+    requestPasswordReset,
+    updatePassword,
+  } = useApp();
+  const [tab, setTab] = useState<LoginTabType>('signin');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -216,6 +230,18 @@ export function AnimatedLoginPage({
   const [isResending, setIsResending] = useState(false);
   const [showResendPrompt, setShowResendPrompt] = useState(false);
 
+  // Forgot Password state
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotCooldown, setForgotCooldown] = useState(0);
+  const [isSendingReset, setIsSendingReset] = useState(false);
+
+  // Reset Password state
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
   // Timer for resend verification email cooldown
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -224,6 +250,24 @@ export function AnimatedLoginPage({
     }, 1000);
     return () => clearInterval(interval);
   }, [resendCooldown]);
+
+  // Timer for forgot password request cooldown
+  useEffect(() => {
+    if (forgotCooldown <= 0) return;
+    const interval = setInterval(() => {
+      setForgotCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [forgotCooldown]);
+
+  // Sync recovery mode with active tab
+  useEffect(() => {
+    if (isPasswordRecovery && tab !== 'reset-password') {
+      setTab('reset-password');
+      setError("");
+      setSuccessMsg("Recovery session active. Please enter your new password.");
+    }
+  }, [isPasswordRecovery]);
 
   // Sign In state
   const [email, setEmail] = useState(isSupabaseConfigured ? "" : "ananya.sharma@rvce.edu.in");
@@ -323,9 +367,21 @@ export function AnimatedLoginPage({
   }, [isTyping]);
 
   // Purple sneaky peeking animation when typing password and it's visible
-  const activePasswordLength = tab === 'signin' ? password.length : regPassword.length;
+  const activePasswordLength =
+    tab === 'signin'
+      ? password.length
+      : tab === 'reset-password'
+      ? newPassword.length
+      : regPassword.length;
+  const isCurrentPasswordVisible =
+    tab === 'signin'
+      ? showPassword
+      : tab === 'reset-password'
+      ? showNewPassword
+      : showPassword;
+
   useEffect(() => {
-    if (activePasswordLength > 0 && showPassword) {
+    if (activePasswordLength > 0 && isCurrentPasswordVisible) {
       const schedulePeek = () => {
         const peekInterval = setTimeout(() => {
           setIsPurplePeeking(true);
@@ -341,7 +397,7 @@ export function AnimatedLoginPage({
     } else {
       setIsPurplePeeking(false);
     }
-  }, [activePasswordLength, showPassword]);
+  }, [activePasswordLength, isCurrentPasswordVisible]);
 
   const calculatePosition = (ref: React.RefObject<HTMLDivElement | null>) => {
     if (!ref.current) return { faceX: 0, faceY: 0, bodySkew: 0 };
@@ -527,6 +583,79 @@ export function AnimatedLoginPage({
       setError(err instanceof Error ? err.message : "Error resending confirmation.");
     } finally {
       setIsResending(false);
+    }
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMsg("");
+
+    const cleanEmail = forgotEmail.trim();
+    if (!cleanEmail) {
+      setError("Please enter your college email address.");
+      return;
+    }
+    if (!cleanEmail.includes("@")) {
+      setError("Please enter a valid email address (e.g. name@college.edu).");
+      return;
+    }
+
+    setIsSendingReset(true);
+    try {
+      const res = await requestPasswordReset(cleanEmail);
+      if (!res.success) {
+        setError(res.error || "Failed to send password recovery email.");
+      } else {
+        setSuccessMsg(
+          `Password recovery email sent to ${cleanEmail}. Please check your inbox and click the reset link.`
+        );
+        setForgotCooldown(60);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error sending recovery email.");
+    } finally {
+      setIsSendingReset(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSuccessMsg("");
+
+    if (!newPassword) {
+      setError("Please enter a new password.");
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError("Password must be at least 6 characters long.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError("Passwords do not match. Please re-enter.");
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await updatePassword(newPassword);
+      if (!res.success) {
+        setError(res.error || "Failed to update password.");
+        setIsUpdatingPassword(false);
+        return;
+      }
+
+      setSuccessMsg("Password updated successfully! Welcome back to Academio.");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setTimeout(() => {
+        setIsUpdatingPassword(false);
+        onLoginSuccess();
+      }, 500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error updating password.");
+      setIsUpdatingPassword(false);
     }
   };
 
@@ -747,6 +876,10 @@ export function AnimatedLoginPage({
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-black">
               {tab === 'verify-email'
                 ? 'Check your inbox'
+                : tab === 'forgot-password'
+                ? 'Reset your password'
+                : tab === 'reset-password'
+                ? 'Set new password'
                 : tab === 'signin'
                 ? 'Welcome back!'
                 : 'Create your account'}
@@ -761,6 +894,9 @@ export function AnimatedLoginPage({
             <button
               type="button"
               onClick={() => {
+                if (tab === 'reset-password') {
+                  setIsPasswordRecovery(false);
+                }
                 setTab('signin');
                 setError('');
                 setSuccessMsg('');
@@ -779,6 +915,9 @@ export function AnimatedLoginPage({
             <button
               type="button"
               onClick={() => {
+                if (tab === 'reset-password') {
+                  setIsPasswordRecovery(false);
+                }
                 setTab('register');
                 setError('');
                 setSuccessMsg('');
@@ -801,6 +940,24 @@ export function AnimatedLoginPage({
               >
                 <Mail size={14} />
                 <span>Verify Email</span>
+              </button>
+            )}
+            {tab === 'forgot-password' && (
+              <button
+                type="button"
+                className="flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 bg-blue-600 text-white shadow-xs"
+              >
+                <KeyRound size={14} />
+                <span>Forgot Key</span>
+              </button>
+            )}
+            {tab === 'reset-password' && (
+              <button
+                type="button"
+                className="flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 bg-blue-600 text-white shadow-xs"
+              >
+                <Lock size={14} />
+                <span>New Password</span>
               </button>
             )}
           </div>
@@ -898,9 +1055,19 @@ export function AnimatedLoginPage({
                     Stay signed in
                   </Label>
                 </div>
-                <a href="#" onClick={(e) => { e.preventDefault(); alert("Use the 1-Click Demo role buttons below or your default credentials."); }} className="text-xs font-semibold text-blue-600 hover:underline">
-                  Forgot Key?
-                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotEmail(email);
+                    setError('');
+                    setSuccessMsg('');
+                    setShowResendPrompt(false);
+                    setTab('forgot-password');
+                  }}
+                  className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  Forgot Password?
+                </button>
               </div>
 
               <Button 
@@ -1138,7 +1305,7 @@ export function AnimatedLoginPage({
                 {isLoading ? "Creating Student Account..." : "Create Student Account"}
               </Button>
             </form>
-          ) : (
+          ) : tab === 'verify-email' ? (
             /* DEDICATED EMAIL VERIFICATION SCREEN */
             <div className="space-y-4 animate-in fade-in duration-300">
               <div className="p-5 rounded-2xl bg-gradient-to-b from-blue-50/80 to-indigo-50/40 border border-blue-100 text-center">
@@ -1200,6 +1367,170 @@ export function AnimatedLoginPage({
                 </button>
               </div>
             </div>
+          ) : tab === 'forgot-password' ? (
+            /* DEDICATED FORGOT PASSWORD SCREEN */
+            <form onSubmit={handleForgotPassword} className="space-y-4 animate-in fade-in duration-300">
+              <div className="p-5 rounded-2xl bg-gradient-to-b from-blue-50/80 to-indigo-50/40 border border-blue-100 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-blue-500/20 mb-3">
+                  <KeyRound size={24} />
+                </div>
+                <h3 className="text-base font-bold text-gray-900 tracking-tight">
+                  Recover your Password
+                </h3>
+                <p className="text-xs text-gray-500 mt-1 max-w-[280px] mx-auto">
+                  Enter your registered college email and we will send you a secure password recovery link.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="forgotEmail" className="text-[10px] font-black uppercase tracking-wider text-gray-500">
+                  College Email Address
+                </Label>
+                <Input
+                  id="forgotEmail"
+                  type="email"
+                  placeholder="name@college.edu"
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  onFocus={() => setIsTyping(true)}
+                  onBlur={() => setIsTyping(false)}
+                  required
+                  className="h-11 bg-gray-50 border-gray-200 rounded-xl px-3.5 font-medium text-sm focus:ring-black focus:border-black transition-all"
+                />
+              </div>
+
+              <Button
+                type="submit"
+                disabled={isSendingReset || forgotCooldown > 0}
+                className="w-full h-11 rounded-xl text-xs font-bold uppercase tracking-wider bg-black hover:bg-gray-800 text-white shadow-md transition-all active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed mt-2"
+              >
+                {isSendingReset ? (
+                  <>
+                    <RefreshCw size={14} className="animate-spin" />
+                    <span>Sending Recovery Link...</span>
+                  </>
+                ) : forgotCooldown > 0 ? (
+                  `Resend available in ${forgotCooldown}s`
+                ) : (
+                  "Send Recovery Link"
+                )}
+              </Button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setSuccessMsg("");
+                  setTab("signin");
+                }}
+                className="w-full py-2.5 text-xs font-semibold text-gray-600 hover:text-black transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft size={13} />
+                <span>Back to Sign In</span>
+              </button>
+            </form>
+          ) : (
+            /* DEDICATED SET NEW PASSWORD SCREEN */
+            <form onSubmit={handleResetPassword} className="space-y-4 animate-in fade-in duration-300">
+              <div className="p-4 rounded-2xl bg-gradient-to-b from-blue-50/80 to-indigo-50/40 border border-blue-100 text-center">
+                <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-blue-500/20 mb-2">
+                  <Lock size={22} />
+                </div>
+                <h3 className="text-base font-bold text-gray-900 tracking-tight">
+                  Set New Password
+                </h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Choose a new strong password for your Academio account.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="newPassword" className="text-[10px] font-black uppercase tracking-wider text-gray-500">
+                  New Password
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="newPassword"
+                    type={showNewPassword ? "text" : "password"}
+                    placeholder="Minimum 6 characters"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    onFocus={() => setIsTyping(true)}
+                    onBlur={() => setIsTyping(false)}
+                    required
+                    className="h-11 bg-gray-50 border-gray-200 rounded-xl px-3.5 pr-11 font-medium text-sm focus:ring-black focus:border-black transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword(!showNewPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition-colors"
+                  >
+                    {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="confirmNewPassword" className="text-[10px] font-black uppercase tracking-wider text-gray-500">
+                  Confirm New Password
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="confirmNewPassword"
+                    type={showConfirmNewPassword ? "text" : "password"}
+                    placeholder="Re-enter new password"
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    onFocus={() => setIsTyping(true)}
+                    onBlur={() => setIsTyping(false)}
+                    required
+                    className="h-11 bg-gray-50 border-gray-200 rounded-xl px-3.5 pr-11 font-medium text-sm focus:ring-black focus:border-black transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmNewPassword(!showConfirmNewPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition-colors"
+                  >
+                    {showConfirmNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-[11px] text-gray-500 space-y-1">
+                <p className="font-semibold text-gray-700">Password requirements:</p>
+                <p>• At least 6 characters long</p>
+                <p>• Use a combination of letters, numbers, and symbols for extra safety</p>
+              </div>
+
+              <Button
+                type="submit"
+                disabled={isUpdatingPassword}
+                className="w-full h-11 rounded-xl text-xs font-bold uppercase tracking-wider bg-black hover:bg-gray-800 text-white shadow-md transition-all active:scale-[0.99] flex items-center justify-center gap-2 mt-2"
+              >
+                {isUpdatingPassword ? (
+                  <>
+                    <RefreshCw size={14} className="animate-spin" />
+                    <span>Updating Password...</span>
+                  </>
+                ) : (
+                  "Update Password & Continue"
+                )}
+              </Button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPasswordRecovery(false);
+                  setError("");
+                  setSuccessMsg("");
+                  setTab("signin");
+                }}
+                className="w-full py-2.5 text-xs font-semibold text-gray-600 hover:text-black transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft size={13} />
+                <span>Cancel & Back to Sign In</span>
+              </button>
+            </form>
           )}
 
           {/* Quick 1-Click Role Preview (Only available in Demo mode on Sign In tab) */}

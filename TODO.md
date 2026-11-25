@@ -1,93 +1,55 @@
-# TODO – Academio Backend Development Plan (Supabase)
+# TODO – Academio Implementation & Roadmap
 
-## Phase 1 – Foundation
-- [ ] Initialise Supabase project (local Docker or remote).
-- [ ] Create `supabase/` directory with `migrations/` and `functions/`.
-- [ ] Write initial migration (`001_initial_schema.sql`) defining tables, FK relationships, UNIQUE constraints and enabling RLS.
-- [ ] Push migrations (`supabase db push`).
-- [ ] Verify Supabase Auth is linked and JWT contains custom `role` claim.
+## Phase 1 – Foundation & Schema
+- [x] Initialise Supabase project structure and migration directory.
+- [x] Write initial migration (`001_initial_schema.sql`) defining tables, FK relationships, UNIQUE constraints and enabling RLS.
+- [x] Add department column to profiles (`002_add_department_to_profiles.sql`).
+- [x] Fix public classroom view permissions (`003_fix_classrooms_and_profile_permissions.sql`).
 
-## Phase 2 – Auth & Profiles
-- [ ] Use **Supabase `auth.users`** for password storage – no custom password fields.
-- [ ] Create `profiles` table (one‑to‑one with `auth.users.id`) storing `role`, `display_name`, `avatar_url`.
-- [ ] Create `teacher_profiles` and `student_profiles` extending `profiles` with role‑specific FK columns.
-- [ ] Write RLS policies for self‑read, self‑update (excluding `role`), and admin full access.
-- [ ] Add tests ensuring a user cannot change their own `role`.
+## Phase 2 – Profile Hardening & Core Administration
+- [x] Student profile fields (`usn`, `phone`, `college`, `semester`, `section`) with format constraints (`004_update_student_profile_fields.sql`).
+- [x] Restrict public registration strictly to students (`005_student_registration_and_profile_sync.sql`).
+- [x] Audit logs engine with automated triggers for key mutating actions (`006_create_audit_logs.sql`).
+- [x] Class Teacher scoped permissions (`007_class_teacher_permissions_and_scope.sql`).
+- [x] Student dispute & correction requests table and review RPCs (`008_student_correction_requests.sql`).
+- [x] Institutional configuration and administrative role controls (`009_admin_system_and_config.sql`).
+- [x] Coordinator student contact information update RPC (`010_coordinator_student_profile_update.sql`).
+- [x] Admin user provisioning Edge Function (`supabase/functions/admin-provision-user`).
 
-## Phase 3 – Administration (Admin Policies)
-- [ ] Admin‑only RLS for full CRUD on **all** tables.
-- [ ] Edge Function for bulk user import (uses service‑role key).
-- [ ] Insert audit log entries on every mutating operation (via DB triggers or Edge Functions).
-- [ ] Verify admin dashboard can manage users, teachers, students, classrooms, and settings.
+## Phase 2.1 – Persistent Announcements & Circulars
+- [x] Migration `011_announcements_and_circulars.sql` with audience role targeting, category, and priority.
+- [x] RLS policies with college/classroom/subject isolation.
+- [x] API helper suite (`listAnnouncements`, `insertAnnouncement`, `deleteAnnouncement`).
+- [x] UI connection in `AnnouncementsView` with loading, empty, and error states.
 
-## Phase 4 – Academic Management
-- [ ] RLS for class‑teacher assignments – teachers can read/write only rows belonging to their assigned classroom.
-- [ ] RLS for subject‑teacher assignments – teachers can read/write only rows for subjects they teach.
-- [ ] Edge Functions for join‑request workflow (`approve_join_request`, `reject_join_request`).
-- [ ] Policies for attendance, IA assessments, IA marks, assignments, assignment marks (write limited to assigned teachers, read for relevant students/admin).
-- [ ] Enforce UNIQUE constraints on:
-  - `attendance_records (session_id, student_profile_id)`
-  - `ia_marks (assessment_id, student_profile_id)`
-  - `assignment_marks (assignment_id, student_profile_id)`
-  - `student_enrollments (student_profile_id, classroom_id)`
-  - `join_requests (student_profile_id, classroom_id)`
-  - `classrooms.join_code` (unique code per classroom)
-- [ ] Implement `classroom_academic_settings` and `subject_academic_settings` tables with proper FK (no polymorphic column).
-- [ ] Tests for each RLS scenario and constraint violation.
+## Phase 2.2 – Persistent Alerts & In-App Notifications
+- [x] Migration `012_notifications.sql` with notification classification, severity, and related academic records.
+- [x] Fail-closed RLS policies for student self-access and teacher classroom-subject scoping.
+- [x] Read status synchronization (`read_at`, `is_read`).
+- [x] API helper suite (`listNotifications`, `markNotificationAsRead`, `markAllNotificationsAsRead`, etc.).
+- [x] AppLayout notification drawer integration with unread badge and dismissal.
 
-## Phase 5 – Monitoring & Alerts
-- [ ] Scheduler‑triggered Edge Function `generate_alerts` to evaluate thresholds and insert rows into `academic_alerts`.
-- [ ] RLS for alerts: students see own alerts, teachers see alerts for their classes, admin sees all.
-- [ ] Reporting Edge Function `export_report` (CSV/PDF) for attendance, IA, assignments, student summaries; store output in Supabase Storage and return download URL.
+## Phase 2.3 – Persistent Assignments & Assignment Management
+- [x] Migration `013_assignments.sql` creating `public.assignments` and `public.assignment_submissions`.
+- [x] Automatic late detection (`is_late`) and max marks constraints.
+- [x] Security Definer triggers for assignment authoring and student enrollment validation.
+- [x] Supabase Storage private bucket (`assignments`) configuration and RLS policies for attachments and submissions.
+- [x] Storage and CRUD API helper suite in `src/lib/supabase/api.ts`.
+- [x] Integration into `StudentViews`, `ClassTeacherViews`, and `TeacherViews` with loading, empty, error, and retry states.
 
-## Phase 6 – Integration & Frontend Update ✅ (Completed Codebase Integration)
+## Remaining Manual Cloud Deployment Steps
+*Note: As per project rules, migrations are never deployed automatically to the remote database.*
+- [ ] Apply `001` through `013` migrations in Supabase Cloud SQL Editor (in sequential order).
+- [ ] Deploy Edge Function `admin-provision-user` via Supabase CLI (`supabase functions deploy admin-provision-user`).
+- [ ] Verify private Storage bucket `assignments` exists in Supabase Dashboard.
+- [ ] Configure Supabase Auth redirect URLs to whitelist localhost and production URLs.
 
-### Completed
-- [x] Created `src/lib/supabase/client.ts` — singleton Supabase client using env vars with safe unconfigured fallback.
-- [x] Created `src/lib/supabase/types.ts` — TypeScript types for all 10 tables, views, and 8 RPC functions.
-- [x] Created `src/lib/supabase/auth.ts` — signIn, signUp, signOut, getCurrentUser, onAuthStateChange, getMyRole.
-- [x] Created `src/lib/supabase/api.ts` — full CRUD helpers for all tables + RPC wrappers for join requests.
-- [x] Created `src/lib/supabase/index.ts` — barrel export.
-- [x] Created `src/lib/mappers.ts` — DB row ↔ frontend type converters, attendance/IA/assignment aggregation helpers.
-- [x] Added `@supabase/supabase-js` to `package.json`.
-- [x] Updated `.env.example` with Supabase URL and anon key instructions.
-- [x] Created `INTEGRATION.md` — full developer guide.
-- [x] Wired `AppContext.tsx` with Supabase Auth state (`currentUser`, `login`, `register`, `logout`).
-- [x] Replaced mock data with automatic Supabase data fetching (`classrooms`, `subjects`, `profiles`, `join_requests`).
-- [x] Wired classroom join request RPC into Student dashboard (`StudentViews.tsx`).
-- [x] Added live Supabase connection status indicator and manual refresh button to `AppLayout.tsx`.
-- [x] Implemented loading, error, and empty states across auth, data fetching, and dashboard flows.
-- [x] Verified all 4 role views (Admin, Class Teacher, Subject Teacher, Student) remain intact and operational.
-
-### Remaining Deployment / Live Cloud Steps (Requires User Supabase Credentials)
-- [ ] Run package manager install (`pnpm install` / `npm install`) on host machine with internet access.
-- [ ] Create `.env.local` with real `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
-- [ ] Apply `supabase/migrations/001_initial_schema.sql` in Supabase SQL Editor.
-- [ ] Promote first admin user via SQL in Supabase dashboard.
-- [ ] End-to-end test all four roles against live Supabase Cloud project.
-
-### Schema Gaps & Additional Migrations
-- [x] Migration 002: Add `department` column to `profiles` and update auth trigger to copy `department` from metadata.
-- [ ] Add `usn`, `branch`, `phone` columns to `profiles`.
-- [ ] Create `colleges` table; add `college_id` FK to `profiles` and `classrooms`.
-- [ ] Create `announcements`, `correction_requests`, `academic_alerts` tables.
-- [ ] Create `subject_assessment_configs` table.
-- [ ] Create audit log table.
-
-## Phase 7 – Security Review & CI
-- [ ] Comprehensive RLS coverage tests (attempt unauthorized access for each role).
-- [ ] Set up GitHub Actions to lint migrations, run Supabase CLI checks, and test Edge Functions.
-- [ ] Docker‑Compose for local Supabase stack in CI pipeline.
-- [ ] Ensure `SUPABASE_SERVICE_ROLE_KEY` is only used inside Edge Functions and never checked into repo.
-
-## Phase 8 – Documentation & Deployment
-- [ ] Finalise README with Supabase deployment steps and environment setup.
-- [ ] Optional Docker‑Compose file for local development.
-- [ ] Deploy all Edge Functions to Supabase production.
-- [ ] Publish storage bucket configuration for future assets.
-- [ ] Conduct final QA and acceptance testing.
-
-## Ongoing Tasks
-- [ ] Continuous linting (`eslint`/`prettier`) for frontend and Edge Functions.
-- [ ] Code coverage >80% for Edge Function unit tests.
-- [ ] Monitor RLS policy updates as new features are added.
+## Next Planned Phases
+- [ ] **Phase 3: Automated Attendance Intelligence & VTU Form A PDF Generator**
+  - Edge Function / DB trigger to auto-generate shortage alerts when attendance falls below 75%.
+  - Export VTU Form A attendance condonation registers to PDF/Excel.
+  - Automated SMS/Email gateway for guardian alerts.
+- [ ] **Phase 4: Multi-Tenant Scale & Mobile PWA**
+  - Complete multi-college isolation verification.
+  - PWA manifest and service worker caching for offline ledger viewing.
+  - End-to-end browser tests in CI/CD pipeline.

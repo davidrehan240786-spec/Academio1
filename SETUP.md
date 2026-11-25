@@ -58,14 +58,40 @@ Follow these steps in your [Supabase Dashboard](https://app.supabase.com):
 ### Step 4.2: Execute Database Migrations
 Open the **SQL Editor** in your Supabase dashboard and execute the following migration files in strict sequential order:
 
-1. **Migration 001**: Open `supabase/migrations/001_initial_schema.sql`, paste the full contents into the editor, and click **Run**.
-   - *Verifies*: Creates 10 core tables, RLS policies, trigger `handle_new_auth_user()`, and join RPC functions.
-2. **Migration 002**: Open `supabase/migrations/002_add_department_to_profiles.sql`, paste and click **Run**.
-   - *Verifies*: Adds `department` to `public.profiles` and updates the signup trigger.
-3. **Migration 003**: Open `supabase/migrations/003_fix_classrooms_and_profile_permissions.sql`, paste and click **Run**.
-   - *Verifies*: Grants schema usage to `anon` and `authenticated`, recreates `classrooms_public` with `security_invoker = false`, and grants execution privileges on helper functions.
-4. **Migration 004**: Open `supabase/migrations/004_update_student_profile_fields.sql`, paste and click **Run**.
-   - *Verifies*: Adds `usn`, `phone`, `college`, `semester`, and `section` columns with validation constraints and unique index on `upper(trim(usn))`. Installs `protect_profile_fields()` trigger to prevent non-admins from changing roles or students from overwriting verified USNs.
+1. **Migration 001**: `supabase/migrations/001_initial_schema.sql`
+   - *Creates*: 10 core tables, RLS policies, trigger `handle_new_auth_user()`, and join RPC functions.
+2. **Migration 002**: `supabase/migrations/002_add_department_to_profiles.sql`
+   - *Adds*: `department` column to `public.profiles` and updates signup trigger.
+3. **Migration 003**: `supabase/migrations/003_fix_classrooms_and_profile_permissions.sql`
+   - *Grants*: Schema usage to `anon` and `authenticated`, creates `classrooms_public` with `security_invoker = false`.
+4. **Migration 004**: `supabase/migrations/004_update_student_profile_fields.sql`
+   - *Adds*: `usn`, `phone`, `college`, `semester`, and `section` columns with constraints and triggers.
+5. **Migration 005**: `supabase/migrations/005_student_registration_and_profile_sync.sql`
+   - *Enforces*: Zero client escalation, sets role hardcoded to `'student'`.
+6. **Migration 006**: `supabase/migrations/006_create_audit_logs.sql`
+   - *Creates*: `public.audit_logs` and automated triggers for role changes, faculty assignments, and admissions.
+7. **Migration 007**: `supabase/migrations/007_class_teacher_permissions_and_scope.sql`
+   - *Scopes*: Class teacher permissions to assigned sections.
+8. **Migration 008**: `supabase/migrations/008_student_correction_requests.sql`
+   - *Creates*: `public.correction_requests` and `respond_to_correction_request` RPC.
+9. **Migration 009**: `supabase/migrations/009_admin_system_and_config.sql`
+   - *Creates*: `public.academic_config` and administrative management functions.
+10. **Migration 010**: `supabase/migrations/010_coordinator_student_profile_update.sql`
+    - *Installs*: `coordinator_update_student_profile` RPC for safe contact detail updates.
+11. **Migration 011**: `supabase/migrations/011_announcements_and_circulars.sql`
+    - *Creates*: `public.announcements` table with role targeting, category, and college boundary checks.
+12. **Migration 012**: `supabase/migrations/012_notifications.sql`
+    - *Creates*: `public.notifications` table with read tracking (`is_read`, `read_at`) and strict recipient isolation.
+13. **Migration 013**: `supabase/migrations/013_assignments.sql`
+    - *Creates*: `public.assignments`, `public.assignment_submissions`, and private Storage bucket `assignments`.
+
+### Step 4.3: Configure Supabase Storage
+1. Navigate to **Storage** in your Supabase Dashboard.
+2. Confirm that the **`assignments`** bucket exists (created automatically by Migration 013).
+3. Ensure the bucket is marked as **Private**. RLS policies installed by Migration 013 manage read/write access.
+4. Verify folder permissions:
+   - `attachments/{assignment_id}/...` for faculty/admin uploads.
+   - `submissions/{assignment_id}/{student_id}/...` for student solutions.
 
 ### Step 4.3: Configure Supabase Auth Redirects
 1. Navigate to **Authentication** → **URL Configuration**.

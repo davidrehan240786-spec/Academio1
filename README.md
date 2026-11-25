@@ -24,20 +24,23 @@ The application features a **hybrid operational architecture**:
 
 ### 🏛️ Administrator
 - **Institutional Governance**: College profile configuration, departmental metrics, and academic regulation limits.
-- **User Directory**: View verified profiles across departments, promote faculty to Class Teacher or Subject Teacher roles.
-- **Audit Logging**: Real-time audit trail of grade changes, classroom creation, and role modifications.
+- **User Directory & Provisioning**: View verified profiles across departments, invite faculty/students, promote faculty to Class Teacher or Subject Teacher roles via Edge Function `admin-provision-user`.
+- **Audit Logging**: Real-time audit trail of grade changes, classroom creation, and role modifications (`public.audit_logs`).
 - **Institutional KPIs**: College-wide attendance health, high-risk student alerts, and faculty allocations.
+- **System Config & Announcements**: Manage institutional attendance/IA threshold policies and broadcast campus-wide notices.
 
 ### 📋 Class Teacher (Section Coordinator)
 - **Section Stewardship**: Dedicated dashboard for an assigned classroom section (e.g. 5th Sem CSE - Sec A).
 - **Join Requests Queue**: Review and approve/reject student join requests initiated with the classroom's join code.
-- **Cohort Academic Health**: Monitor aggregate attendance and IA performance across all enrolled subjects.
+- **Cohort Academic Health**: Monitor aggregate attendance, IA performance, and coursework submissions across enrolled subjects.
 - **Discrepancy Resolution**: Review, approve, or reject student-submitted attendance and marks correction requests.
+- **Student Profile Management**: Safely update student contact phone and display name via `coordinator_update_student_profile`.
+- **Coursework Management**: Publish assignment notices with file attachments and track submission completion.
 
 ### 👩‍🏫 Subject Teacher (Course Instructor)
 - **Period Attendance Ledger**: Fast daily attendance recording with single-click present/absent toggling.
 - **Continuous Internal Evaluation (IA)**: Enter test marks (`IA-1`, `IA-2`, `IA-3`, `Lab Test`) with automatic validation against maximum scores.
-- **Coursework & Assignments**: Publish assignments, track submission counts, and record student marks.
+- **Persistent Assignments & Grading**: Publish coursework assignments with instructions, due dates, max marks, and attachments (`public.assignments`). Grade student submissions and record feedback.
 - **Course Analytics**: Class average analysis, highest scores, and pass percentages.
 
 ### 🎓 Student
@@ -46,6 +49,8 @@ The application features a **hybrid operational architecture**:
   - 🟡 **Warning Zone (75% – 84.9%)**
   - 🔴 **Critical Shortage (< 75%)**
 - **CIE / IA Scorecards**: Transparent breakdown of internal assessment marks, class averages, and grading tiers.
+- **Coursework & Submissions Portal**: View upcoming assignments, download assignment brief attachments, upload solution files (PDF / ZIP) to Supabase Storage, and view teacher grading.
+- **In-App Notifications**: Receive persistent academic shortage alerts, deadline warnings, and circular notifications with read tracking.
 - **Self-Service Section Join**: Enter a secret classroom code to submit an enrollment request to your Class Teacher.
 - **Discrepancy Submission**: Submit formal correction requests for attendance or marks with supporting justification.
 
@@ -139,10 +144,7 @@ VITE_SUPABASE_ANON_KEY=<your-anon-public-key>
 *(Leave empty or omit to run in Offline Demo Sandbox mode).*
 
 ### Step 3: Run Database Migrations (Cloud Mode)
-If using Supabase, execute the following SQL migration files in sequence in the **Supabase SQL Editor**:
-1. `supabase/migrations/001_initial_schema.sql`
-2. `supabase/migrations/002_add_department_to_profiles.sql`
-3. `supabase/migrations/003_fix_classrooms_and_profile_permissions.sql`
+If using Supabase, execute the sequential SQL migration files (`001` through `016`) in the **Supabase SQL Editor** (see [DEPLOYMENT.md](./DEPLOYMENT.md) for the complete migration matrix and detailed instructions).
 
 To promote your initial administrative account:
 ```sql
@@ -165,6 +167,7 @@ For in-depth architectural and operational guides, consult the full documentatio
 
 | Document | Description |
 | :--- | :--- |
+| [**DEPLOYMENT.md**](./DEPLOYMENT.md) | **Production deployment runbook, migrations 001–016, hosting & disaster recovery** |
 | [**PRD.md**](./PRD.md) | Product Requirements Document & VTU regulations |
 | [**DESIGN.md**](./DESIGN.md) | UI/UX design system, color tokens, and motion guidelines |
 | [**ARCHITECTURE.md**](./ARCHITECTURE.md) | Technical architecture, data flow, and security model |

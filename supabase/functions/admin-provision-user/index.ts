@@ -125,9 +125,15 @@ serve(async (req: Request) => {
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
-    if (!supabaseUrl || !supabaseServiceRoleKey) {
+    // Finding 2 fix: Validate all required environment variables including SUPABASE_ANON_KEY
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
+      const missingVars = [];
+      if (!supabaseUrl) missingVars.push("SUPABASE_URL");
+      if (!supabaseAnonKey) missingVars.push("SUPABASE_ANON_KEY");
+      if (!supabaseServiceRoleKey) missingVars.push("SUPABASE_SERVICE_ROLE_KEY");
+
       return new Response(
-        JSON.stringify({ error: "Server configuration missing: SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY" }),
+        JSON.stringify({ error: `Server configuration missing: ${missingVars.join(", ")}` }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -236,6 +242,7 @@ serve(async (req: Request) => {
     }
 
     // 8. Validate classroom UUID and confirm classroom existence BEFORE provisioning
+    // Finding 3 fix: Enforce single Class Teacher per classroom with 409 check before creating user
     if (cleanRole === "class_teacher" && cleanClassId) {
       if (!UUID_REGEX.test(cleanClassId)) {
         return new Response(
@@ -254,6 +261,31 @@ serve(async (req: Request) => {
         return new Response(
           JSON.stringify({ error: "The assigned classroom could not be found or does not exist." }),
           { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      // Check existing assignment to prevent multi-teacher conflict
+      const { data: existingAssignment } = await adminClient
+        .from("class_teacher_assignments")
+        .select(`
+          classroom_id,
+          teacher_id,
+          profiles:teacher_id (id, display_name)
+        `)
+        .eq("classroom_id", cleanClassId)
+        .maybeSingle();
+
+      if (existingAssignment) {
+        const teacherProfile = Array.isArray(existingAssignment.profiles)
+          ? existingAssignment.profiles[0]
+          : existingAssignment.profiles;
+        const currentTeacherName = teacherProfile?.display_name || "another faculty member";
+
+        return new Response(
+          JSON.stringify({
+            error: `Classroom "${classroomData.name} - Sec ${classroomData.section}" already has an assigned Class Teacher (${currentTeacherName}). Reassign or unenroll the current coordinator before provisioning a new one.`
+          }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
     } else if (cleanRole !== "class_teacher") {
@@ -316,6 +348,35 @@ serve(async (req: Request) => {
         });
 
         if (linkErr) {
+          // Finding 1 fix: Safely detect and clean up orphaned Auth user from the current failed attempt.
+          // Never delete an existing or confirmed account.
+          try {
+            const { data: searchUsers } = await adminClient.auth.admin.listUsers();
+            const matchedUser = searchUsers?.users?.find(
+              (u: any) => u.email?.toLowerCase() === cleanEmail
+            );
+
+            if (matchedUser && !matchedUser.email_confirmed_at && !matchedUser.confirmed_at) {
+              const createdTime = new Date(matchedUser.created_at).getTime();
+              // Only delete if created in the last 60 seconds (current provisioning attempt)
+              if (Date.now() - createdTime < 60000) {
+                // Ensure no completed profile exists
+                const { data: existingProf } = await adminClient
+                  .from("profiles")
+                  .select("id")
+                  .eq("id", matchedUser.id)
+                  .maybeSingle();
+
+                if (!existingProf) {
+                  console.warn(`[admin-provision-user] Rolling back orphaned unconfirmed Auth user from failed invitation: ${matchedUser.id}`);
+                  await rollbackAuthUser(adminClient, matchedUser.id);
+                }
+              }
+            }
+          } catch (orphanCleanupErr) {
+            console.warn("[admin-provision-user] Orphan cleanup check notice:", orphanCleanupErr);
+          }
+
           return new Response(
             JSON.stringify({ error: `Failed to provision user: ${inviteErr.message}` }),
             { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -360,13 +421,36 @@ serve(async (req: Request) => {
     }
 
     // 11. If class_teacher and assignedClassId provided, assign classroom (FATAL with ROLLBACK)
+    // Finding 3 fix: Prevent concurrent duplicate assignments without silently deleting existing teachers
     if (cleanRole === "class_teacher" && cleanClassId) {
+      // Re-verify no concurrent race condition occurred
+      const { data: concurrentAssignment } = await adminClient
+        .from("class_teacher_assignments")
+        .select("teacher_id")
+        .eq("classroom_id", cleanClassId)
+        .maybeSingle();
+
+      if (concurrentAssignment && concurrentAssignment.teacher_id !== newUserId) {
+        console.error(`[admin-provision-user] Concurrent assignment conflict on classroom ${cleanClassId}`);
+        try {
+          await adminClient.from("profiles").delete().eq("id", newUserId);
+        } catch {}
+        await rollbackAuthUser(adminClient, newUserId);
+
+        return new Response(
+          JSON.stringify({
+            error: "Classroom assignment conflict: another teacher was assigned concurrently. User creation was rolled back.",
+          }),
+          { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
       const { error: assignErr } = await adminClient
         .from("class_teacher_assignments")
-        .upsert({
+        .insert({
           classroom_id: cleanClassId,
           teacher_id: newUserId,
-        }, { onConflict: "classroom_id,teacher_id" });
+        });
 
       if (assignErr) {
         console.error("[admin-provision-user] Fatal classroom assignment failure:", assignErr.message);

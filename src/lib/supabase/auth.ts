@@ -196,6 +196,139 @@ export async function resendVerificationEmail(email: string): Promise<AuthResult
   return { data: null, error: null };
 }
 
+// ─── Password Recovery ────────────────────────────────────────────────────────
+
+/**
+ * Sends a password recovery/reset email to the specified address using Supabase Auth.
+ * The redirect URL brings the user back to Academio with a recovery token.
+ */
+export async function resetPasswordForEmail(email: string): Promise<AuthResult> {
+  if (!isSupabaseConfigured) {
+    return {
+      data: null,
+      error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local',
+    };
+  }
+
+  const cleanEmail = email.trim();
+  if (!cleanEmail) {
+    return {
+      data: null,
+      error: 'Please enter your college email address.',
+      errorDetails: {
+        message: 'Email address cannot be empty.',
+        code: 'validation_failed',
+        status: 400,
+      },
+    };
+  }
+
+  if (!cleanEmail.includes('@')) {
+    return {
+      data: null,
+      error: 'Please enter a valid email address (e.g. name@college.edu).',
+      errorDetails: {
+        message: 'Invalid email format.',
+        code: 'validation_failed',
+        status: 400,
+      },
+    };
+  }
+
+  const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
+
+  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+    redirectTo,
+  });
+
+  if (error) {
+    console.warn('[Academio Auth] Reset password request failed:', {
+      status: error.status,
+      code: error.code,
+      message: error.message,
+    });
+
+    let friendlyMessage = error.message;
+    if (
+      error.status === 429 ||
+      error.message?.toLowerCase().includes('rate limit') ||
+      error.message?.toLowerCase().includes('security purposes')
+    ) {
+      friendlyMessage =
+        'For security purposes, you can only request a password reset email once every 60 seconds. Please wait before trying again.';
+    }
+
+    return {
+      data: null,
+      error: friendlyMessage,
+      errorDetails: {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      },
+    };
+  }
+
+  return { data: null, error: null };
+}
+
+/**
+ * Updates the password for the currently authenticated user in GoTrue.
+ * Must be executed while an active recovery or authenticated session exists.
+ */
+export async function updatePassword(newPassword: string): Promise<AuthResult<AuthUser>> {
+  if (!isSupabaseConfigured) {
+    return {
+      data: null,
+      error: 'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local',
+    };
+  }
+
+  if (!newPassword || newPassword.length < 6) {
+    return {
+      data: null,
+      error: 'Password must be at least 6 characters long.',
+      errorDetails: {
+        message: 'Password too short.',
+        code: 'validation_failed',
+        status: 400,
+      },
+    };
+  }
+
+  const { data, error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+
+  if (error) {
+    console.warn('[Academio Auth] Password update failed:', {
+      status: error.status,
+      code: error.code,
+      message: error.message,
+    });
+
+    return {
+      data: null,
+      error: error.message,
+      errorDetails: {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      },
+    };
+  }
+
+  if (!data.user) {
+    return { data: null, error: 'Password update succeeded but user profile was not returned.' };
+  }
+
+  const profile = await fetchProfile(data.user.id);
+  return {
+    data: { id: data.user.id, email: data.user.email, profile },
+    error: null,
+  };
+}
+
 // ─── Sign-in ──────────────────────────────────────────────────────────────────
 
 export async function signIn(
@@ -287,11 +420,11 @@ export async function signIn(
 
 // ─── Sign-out ─────────────────────────────────────────────────────────────────
 
-export async function signOut(): Promise<AuthResult> {
+export async function signOut(options?: { scope?: 'global' | 'local' | 'others' }): Promise<AuthResult> {
   if (!isSupabaseConfigured) {
     return { data: null, error: null };
   }
-  const { error } = await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut(options);
   return { data: null, error: error?.message ?? null };
 }
 
@@ -446,20 +579,20 @@ export async function getMyRole(): Promise<UserRole | null> {
  * }, []);
  */
 export function onAuthStateChange(
-  callback: (user: AuthUser | null) => void
+  callback: (user: AuthUser | null, event?: string) => void
 ): () => void {
   if (!isSupabaseConfigured) {
     return () => {};
   }
 
   const { data: { subscription } } = supabase.auth.onAuthStateChange(
-    async (_event, session) => {
+    async (event, session) => {
       if (!session?.user) {
-        callback(null);
+        callback(null, event);
         return;
       }
       const profile = await fetchProfile(session.user.id);
-      callback({ id: session.user.id, email: session.user.email, profile });
+      callback({ id: session.user.id, email: session.user.email, profile }, event);
     }
   );
 

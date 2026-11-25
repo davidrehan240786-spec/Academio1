@@ -17,13 +17,19 @@ In accordance with institutional security mandates, **the service-role key is ne
      - Never falls back to wildcard (`*`) or unverified request-origin reflection.
      - If the allowlist is missing or an unapproved origin attempts a request, the function strictly omits `Access-Control-Allow-Origin` and rejects browser preflight (`OPTIONS`) and cross-origin calls with `403 Forbidden`.
   2. **Caller Identity & RBAC**: Validates caller's session JWT in `Authorization` header via `auth.getUser()`, and verifies caller has `role = 'admin'` and `status = 'active'` in `public.profiles`. Suspended or non-admin callers receive `403 Forbidden`.
-  3. **Input Format Verification**: Validates email format, name length (2–100), permitted role whitelist, and phone length (7–20).
-  4. **USN/Identifier Format & Uniqueness**: Validates identifier against `/^[0-9A-Z]{3,25}$/` (matching PostgreSQL `check_profiles_usn` constraint from Migration 004) and checks against `public.profiles` for uniqueness.
-  5. **Classroom Pre-verification**: For `class_teacher` accounts, validates that `assignedClassId` is a valid UUID and confirms that the classroom exists in `public.classrooms` *before* creating any Auth user.
-  6. **Auth Provisioning**: Creates Auth user via direct password (`auth.admin.createUser`) or email invitation (`auth.admin.inviteUserByEmail`, with fallback to `generateLink`).
-  7. **Fatal Profile Sync with Rollback**: Syncs the `public.profiles` record with assigned role, department, and phone. If this database step fails, the function immediately executes a compensating deletion of the Auth user (`auth.admin.deleteUser`) to prevent orphaned Auth accounts.
-  8. **Fatal Classroom Assignment with Rollback**: If assigning a `class_teacher` to a classroom fails, the function immediately removes the created profile and rolls back the Auth user.
-  9. **Audit Trail**: On successful provisioning, records an administrative audit event in `public.audit_logs`.
+  3. **Environment Configuration Assertion**: Strictly asserts presence of `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`, returning HTTP 500 with descriptive missing variable names if misconfigured.
+  4. **Input Format Verification**: Validates email format, name length (2–100), permitted role whitelist, and phone length (7–20).
+  5. **USN/Identifier Format & Uniqueness**: Validates identifier against `/^[0-9A-Z]{3,25}$/` (matching PostgreSQL `check_profiles_usn` constraint from Migration 004) and checks against `public.profiles` for uniqueness.
+  6. **Single Class Teacher Enforcement**:
+     - Validates classroom UUID and verifies classroom exists in `public.classrooms` *before* creating any Auth user.
+     - Checks `public.class_teacher_assignments` and returns HTTP `409 Conflict` if the classroom already has an assigned coordinator.
+     - Performs a pre-insert check to prevent concurrent duplicate assignments without silently deleting existing teachers.
+  7. **Auth Provisioning with Orphan Protection**:
+     - Creates Auth user via direct password (`auth.admin.createUser`) or email invitation (`auth.admin.inviteUserByEmail`, with fallback to `generateLink`).
+     - If both email invitation and `generateLink` fail, safely rolls back any unconfirmed Auth user created during that current attempt (< 60s age, unconfirmed, no profile). Never deletes existing accounts.
+  8. **Fatal Profile Sync with Rollback**: Syncs the `public.profiles` record with assigned role, department, and phone. If this database step fails, the function immediately executes a compensating deletion of the Auth user (`auth.admin.deleteUser`) to prevent orphaned Auth accounts.
+  9. **Fatal Classroom Assignment with Rollback**: If assigning a `class_teacher` to a classroom fails, the function immediately removes the created profile and rolls back the Auth user.
+  10. **Audit Trail**: On successful provisioning, records an administrative audit event in `public.audit_logs`.
 
 ---
 

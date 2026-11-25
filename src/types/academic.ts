@@ -211,19 +211,41 @@ export interface Assignment {
   collegeId: string;
   classId: string;
   className: string;
+  subjectId?: string;
   subjectCode: string;
   subjectName: string;
+  teacherId?: string;
   teacherName: string;
   title: string;
   description: string;
   assignedDate: string;
   dueDate: string;
   maxMarks: number;
+  attachmentPath?: string | null;
   submissionsCount: number;
   totalStudents: number;
   status: 'active' | 'closed' | 'evaluating';
   studentSubmissionStatus?: 'pending' | 'submitted' | 'graded' | 'overdue';
   studentScore?: number;
+  studentSubmission?: AssignmentSubmissionItem;
+}
+
+export interface AssignmentSubmissionItem {
+  id: string;
+  assignmentId: string;
+  studentId: string;
+  studentName?: string;
+  studentUsn?: string;
+  filePath: string;
+  fileName: string;
+  fileSize?: number | null;
+  notes: string;
+  submittedAt: string;
+  isLate: boolean;
+  marksObtained: number | null;
+  feedback?: string | null;
+  gradedBy?: string | null;
+  gradedAt?: string | null;
 }
 
 export interface AcademicAlert {
@@ -280,6 +302,50 @@ export interface Announcement {
   authorRole: string;
   date: string;
   category: 'Circular' | 'Exam' | 'Academic' | 'General';
+  classroomId?: string;
+  subjectId?: string;
+  authorId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type NotificationType =
+  | 'attendance_warning'
+  | 'attendance_critical'
+  | 'ia_warning'
+  | 'ia_decline'
+  | 'assignment_overdue'
+  | 'join_request'
+  | 'correction_request'
+  | 'system';
+
+export type NotificationSeverity = 'critical' | 'high' | 'normal' | 'low';
+
+export type NotificationRelatedRecordType =
+  | 'classroom'
+  | 'subject'
+  | 'attendance'
+  | 'ia_marks'
+  | 'join_request'
+  | 'correction_request';
+
+export interface InAppNotification {
+  id: string;
+  recipientId: string;
+  title: string;
+  message: string;
+  type: NotificationType;
+  severity: NotificationSeverity;
+  relatedRecordType?: NotificationRelatedRecordType | null;
+  relatedRecordId?: string | null;
+  classroomId?: string | null;
+  classroomName?: string;
+  subjectId?: string | null;
+  subjectName?: string;
+  collegeId?: string;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
 }
 
 export interface ActivityLog {
@@ -301,6 +367,12 @@ export interface AcademicConfig {
   semesterType: 'Odd' | 'Even';
   alertEvaluationFrequency: 'Daily' | 'Weekly' | 'Realtime';
   autoNotifyMentors: boolean;
+  collegeName?: string;
+  collegeCode?: string;
+  affiliation?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  departments?: string[];
 }
 
 export interface UserAccount {

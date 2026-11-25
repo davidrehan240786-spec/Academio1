@@ -27,6 +27,10 @@ import type {
   AuditLogRow,
   CorrectionRequestRow,
   AcademicConfigRow,
+  AnnouncementRow,
+  NotificationRow,
+  PersistentAssignmentRow,
+  AssignmentSubmissionRow,
   UserRole as DbRole,
 } from './supabase/types';
 
@@ -42,6 +46,10 @@ import type {
   AuditLogItem,
   CorrectionRequest,
   AcademicConfig,
+  Announcement,
+  InAppNotification,
+  Assignment,
+  AssignmentSubmissionItem,
 } from '../types/academic';
 
 // ─── Role mapping ─────────────────────────────────────────────────────────────
@@ -88,7 +96,7 @@ export function classroomToClassSection(
 ): ClassSection {
   return {
     id: classroom.id,
-    collegeId: 'col-1',
+    collegeId: classroom.college_id || 'col-1',
     collegeName: 'RV College of Engineering',
     name: classroom.name,
     semester: Number(classroom.semester) || 0,
@@ -107,7 +115,7 @@ export function classroomToClassSection(
 export function subjectRowToSubject(row: SubjectRow): Subject {
   return {
     id: row.id,
-    collegeId: 'col-1',
+    collegeId: row.college_id || 'col-1',
     code: row.code,
     name: row.name,
     department: 'Computer Science & Engineering',
@@ -370,6 +378,12 @@ export function dbAcademicConfigToFrontend(row: AcademicConfigRow): AcademicConf
     semesterType: row.semester_type,
     alertEvaluationFrequency: row.alert_evaluation_frequency,
     autoNotifyMentors: row.auto_notify_mentors,
+    collegeName: row.college_name,
+    collegeCode: row.college_code,
+    affiliation: row.affiliation,
+    contactEmail: row.contact_email,
+    contactPhone: row.contact_phone,
+    departments: row.departments,
   };
 }
 
@@ -383,5 +397,178 @@ export function frontendAcademicConfigToDb(config: Partial<AcademicConfig>): Par
   if (config.semesterType !== undefined) row.semester_type = config.semesterType;
   if (config.alertEvaluationFrequency !== undefined) row.alert_evaluation_frequency = config.alertEvaluationFrequency;
   if (config.autoNotifyMentors !== undefined) row.auto_notify_mentors = config.autoNotifyMentors;
+  if (config.collegeName !== undefined) row.college_name = config.collegeName;
+  if (config.collegeCode !== undefined) row.college_code = config.collegeCode;
+  if (config.affiliation !== undefined) row.affiliation = config.affiliation;
+  if (config.contactEmail !== undefined) row.contact_email = config.contactEmail;
+  if (config.contactPhone !== undefined) row.contact_phone = config.contactPhone;
+  if (config.departments !== undefined) row.departments = config.departments;
   return row;
 }
+
+// ─── Announcement Mappers ───────────────────────────────────────────────────
+
+export function announcementRowToAnnouncement(row: AnnouncementRow): Announcement {
+  return {
+    id: row.id,
+    collegeId: row.college_id || 'all',
+    title: row.title,
+    content: row.content,
+    targetRole: row.target_role,
+    priority: row.priority,
+    authorName: row.author_name,
+    authorRole: row.author_role,
+    date: row.created_at ? new Date(row.created_at).toISOString().split('T')[0] : '',
+    category: row.category,
+    classroomId: row.classroom_id || undefined,
+    subjectId: row.subject_id || undefined,
+    authorId: row.author_id || undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function announcementToDbRow(ann: Partial<Announcement>): Partial<AnnouncementRow> {
+  const row: Partial<AnnouncementRow> = {};
+  if (ann.title !== undefined) row.title = ann.title;
+  if (ann.content !== undefined) row.content = ann.content;
+  if (ann.category !== undefined) row.category = ann.category;
+  if (ann.priority !== undefined) row.priority = ann.priority;
+  if (ann.targetRole !== undefined) row.target_role = ann.targetRole;
+  if (ann.collegeId !== undefined) row.college_id = ann.collegeId;
+  if (ann.classroomId !== undefined) row.classroom_id = ann.classroomId;
+  if (ann.subjectId !== undefined) row.subject_id = ann.subjectId;
+  if (ann.authorId !== undefined) row.author_id = ann.authorId;
+  if (ann.authorName !== undefined) row.author_name = ann.authorName;
+  if (ann.authorRole !== undefined) row.author_role = ann.authorRole;
+  return row;
+}
+
+// ─── In-App Notifications & Alerts (Phase 2.2) ──────────────────────────────
+
+export function notificationRowToNotification(
+  row: NotificationRow,
+  classroomName?: string,
+  subjectName?: string
+): InAppNotification {
+  return {
+    id: row.id,
+    recipientId: row.recipient_id,
+    title: row.title,
+    message: row.message,
+    type: row.type,
+    severity: row.severity,
+    relatedRecordType: row.related_record_type,
+    relatedRecordId: row.related_record_id,
+    classroomId: row.classroom_id || undefined,
+    classroomName,
+    subjectId: row.subject_id || undefined,
+    subjectName,
+    collegeId: row.college_id || undefined,
+    isRead: row.is_read,
+    readAt: row.read_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function notificationToDbRow(
+  notif: Partial<InAppNotification>
+): Partial<NotificationRow> {
+  const row: Partial<NotificationRow> = {};
+  if (notif.id !== undefined) row.id = notif.id;
+  if (notif.recipientId !== undefined) row.recipient_id = notif.recipientId;
+  if (notif.title !== undefined) row.title = notif.title;
+  if (notif.message !== undefined) row.message = notif.message;
+  if (notif.type !== undefined) row.type = notif.type;
+  if (notif.severity !== undefined) row.severity = notif.severity;
+  if (notif.relatedRecordType !== undefined) row.related_record_type = notif.relatedRecordType;
+  if (notif.relatedRecordId !== undefined) row.related_record_id = notif.relatedRecordId;
+  if (notif.classroomId !== undefined) row.classroom_id = notif.classroomId;
+  if (notif.subjectId !== undefined) row.subject_id = notif.subjectId;
+  if (notif.collegeId !== undefined) row.college_id = notif.collegeId;
+  if (notif.isRead !== undefined) row.is_read = notif.isRead;
+  if (notif.readAt !== undefined) row.read_at = notif.readAt;
+  if (notif.createdAt !== undefined) row.created_at = notif.createdAt;
+  return row;
+}
+
+// ─── Assignments & Submissions (Phase 2.3) ───────────────────────────────────
+
+export function persistentAssignmentToAssignment(
+  row: PersistentAssignmentRow,
+  options?: {
+    className?: string;
+    subjectCode?: string;
+    subjectName?: string;
+    teacherName?: string;
+    submissionsCount?: number;
+    totalStudents?: number;
+    studentSubmission?: AssignmentSubmissionRow | null;
+  }
+): Assignment {
+  const sub = options?.studentSubmission;
+  let submissionStatus: Assignment['studentSubmissionStatus'] = 'pending';
+  let studentScore: number | undefined = undefined;
+
+  if (sub) {
+    if (sub.marks_obtained !== null && sub.marks_obtained !== undefined) {
+      submissionStatus = 'graded';
+      studentScore = Number(sub.marks_obtained);
+    } else {
+      submissionStatus = 'submitted';
+    }
+  } else if (new Date(row.due_date) < new Date()) {
+    submissionStatus = 'overdue';
+  }
+
+  return {
+    id: row.id,
+    collegeId: row.college_id || 'col-1',
+    classId: row.classroom_id,
+    className: options?.className || 'Classroom',
+    subjectId: row.subject_id,
+    subjectCode: options?.subjectCode || 'SUB',
+    subjectName: options?.subjectName || 'Course Subject',
+    teacherId: row.created_by || undefined,
+    teacherName: options?.teacherName || 'Faculty Instructor',
+    title: row.title,
+    description: row.instructions || '',
+    assignedDate: row.created_at ? row.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+    dueDate: row.due_date ? row.due_date.split('T')[0] : '',
+    maxMarks: row.max_marks,
+    attachmentPath: row.attachment_path,
+    submissionsCount: options?.submissionsCount || 0,
+    totalStudents: options?.totalStudents || 0,
+    status: row.status,
+    studentSubmissionStatus: submissionStatus,
+    studentScore,
+    studentSubmission: sub ? submissionRowToSubmissionItem(sub) : undefined,
+  };
+}
+
+export function submissionRowToSubmissionItem(
+  row: AssignmentSubmissionRow,
+  options?: {
+    studentName?: string;
+    studentUsn?: string;
+  }
+): AssignmentSubmissionItem {
+  return {
+    id: row.id,
+    assignmentId: row.assignment_id,
+    studentId: row.student_id,
+    studentName: options?.studentName,
+    studentUsn: options?.studentUsn,
+    filePath: row.file_path,
+    fileName: row.file_name,
+    fileSize: row.file_size,
+    notes: row.notes,
+    submittedAt: row.submitted_at,
+    isLate: row.is_late,
+    marksObtained: row.marks_obtained !== null ? Number(row.marks_obtained) : null,
+    feedback: row.feedback,
+    gradedBy: row.graded_by,
+    gradedAt: row.graded_at,
+  };
+}
+

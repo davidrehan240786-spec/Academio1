@@ -48,6 +48,7 @@ import { Dashboard } from './components/Dashboard';
 import { Cta4 } from './components/ui/cta-4';
 import { AnimatedLoginPage } from './components/ui/animated-characters-login-page';
 import { AppProvider, useApp } from './context/AppContext';
+import { PWAInstallBanner } from './components/pwa/PWAInstallBanner';
 
 // --- Reusable Components ---
 
@@ -648,11 +649,11 @@ const LandingPage = ({ onEnterApp }: { onEnterApp: () => void }) => (
 // --- Main App ---
 
 function AppContent() {
-  const { currentUser, logout, isSupabaseConfigured, isAuthLoading, profileError, refreshCurrentUserProfile } = useApp();
+  const { currentUser, logout, isSupabaseConfigured, isAuthLoading, profileError, refreshCurrentUserProfile, isPasswordRecovery } = useApp();
   const [view, setView] = useState<'landing' | 'login' | 'dashboard'>(
-    isSupabaseConfigured ? (currentUser ? 'dashboard' : 'login') : 'dashboard'
+    isSupabaseConfigured ? (currentUser ? 'dashboard' : 'login') : 'login'
   );
-  const [isDemoLoggedIn, setIsDemoLoggedIn] = useState<boolean>(!isSupabaseConfigured);
+  const [isDemoLoggedIn, setIsDemoLoggedIn] = useState<boolean>(false);
   const [isRefreshingSuspendedStatus, setIsRefreshingSuspendedStatus] = useState(false);
 
   const isLoggedIn = isSupabaseConfigured ? Boolean(currentUser) : isDemoLoggedIn;
@@ -669,13 +670,15 @@ function AppContent() {
   // Keep routing strictly in sync with Supabase auth state
   useEffect(() => {
     if (isSupabaseConfigured) {
-      if (currentUser) {
+      if (isPasswordRecovery) {
+        setView('login');
+      } else if (currentUser) {
         setView('dashboard');
       } else if (!isAuthLoading) {
         setView('login');
       }
     }
-  }, [currentUser, isSupabaseConfigured, isAuthLoading]);
+  }, [currentUser, isSupabaseConfigured, isAuthLoading, isPasswordRecovery]);
 
   const handleLogout = async () => {
     await logout();
@@ -729,8 +732,13 @@ function AppContent() {
   }
 
   // 3. Suspended / Inactive Account Restriction Screen (Enforcing Migration 009 security rules)
+  // When in password recovery mode, keep the user on the login view to complete password reset
   const accountStatus = currentUser?.profile?.status;
-  const isSuspendedOrInactive = isSupabaseConfigured && currentUser?.profile && (accountStatus === 'suspended' || accountStatus === 'inactive');
+  const isSuspendedOrInactive =
+    !isPasswordRecovery &&
+    isSupabaseConfigured &&
+    currentUser?.profile &&
+    (accountStatus === 'suspended' || accountStatus === 'inactive');
 
   if (isSuspendedOrInactive) {
     return (
@@ -790,51 +798,27 @@ function AppContent() {
   }
 
   return (
-    <AnimatePresence mode="wait">
-      {view === 'landing' && (
-        <motion.div
-          key="landing"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: 1.05 }}
-          transition={{ duration: 0.6 }}
-        >
-          <LandingPage onEnterApp={() => setView(isLoggedIn ? 'dashboard' : 'login')} />
-        </motion.div>
-      )}
-      {view === 'login' && (
-        <motion.div
-          key="login"
-          initial={{ opacity: 0, scale: 1.1 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9 }}
-          transition={{ duration: 0.4 }}
-        >
-          <AnimatedLoginPage 
-            onLoginSuccess={() => {
-              if (!isSupabaseConfigured) {
-                setIsDemoLoggedIn(true);
-              }
-              setView('dashboard');
-            }} 
-            onBack={() => setView('landing')} 
-          />
-        </motion.div>
-      )}
-      {view === 'dashboard' && (
-        <motion.div
-          key="dashboard"
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.5, ease: "easeOut" }}
-          className="h-screen w-full overflow-hidden"
-        >
-          {isLoggedIn ? (
-            <Dashboard 
-              onLogout={handleLogout}
-              onExitToLanding={() => setView('landing')}
-            />
-          ) : (
+    <>
+      <AnimatePresence mode="wait">
+        {view === 'landing' && (
+          <motion.div
+            key="landing"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, scale: 1.05 }}
+            transition={{ duration: 0.6 }}
+          >
+            <LandingPage onEnterApp={() => setView(isLoggedIn ? 'dashboard' : 'login')} />
+          </motion.div>
+        )}
+        {view === 'login' && (
+          <motion.div
+            key="login"
+            initial={{ opacity: 0, scale: 1.1 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            transition={{ duration: 0.4 }}
+          >
             <AnimatedLoginPage 
               onLoginSuccess={() => {
                 if (!isSupabaseConfigured) {
@@ -844,10 +828,37 @@ function AppContent() {
               }} 
               onBack={() => setView('landing')} 
             />
-          )}
-        </motion.div>
-      )}
-    </AnimatePresence>
+          </motion.div>
+        )}
+        {view === 'dashboard' && (
+          <motion.div
+            key="dashboard"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.5, ease: "easeOut" }}
+            className="h-screen w-full overflow-hidden"
+          >
+            {isLoggedIn ? (
+              <Dashboard 
+                onLogout={handleLogout}
+                onExitToLanding={() => setView('landing')}
+              />
+            ) : (
+              <AnimatedLoginPage 
+                onLoginSuccess={() => {
+                  if (!isSupabaseConfigured) {
+                    setIsDemoLoggedIn(true);
+                  }
+                  setView('dashboard');
+                }} 
+                onBack={() => setView('landing')} 
+              />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <PWAInstallBanner />
+    </>
   );
 }
 

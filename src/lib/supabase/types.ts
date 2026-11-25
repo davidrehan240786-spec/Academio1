@@ -35,6 +35,7 @@ export type ClassroomRow = {
   semester: string;
   section: string;
   academic_year: string;
+  college_id?: string;
   // join_code is intentionally NOT listed here because the
   // authenticated role is not granted SELECT on that column.
   status: 'active' | 'inactive';
@@ -46,6 +47,7 @@ export type SubjectRow = {
   id: string;
   name: string;
   code: string;
+  college_id?: string;
   created_at: string;
   updated_at: string;
 };
@@ -140,6 +142,184 @@ export type CorrectionRequestRow = {
   reviewed_by: string | null;
   reviewed_at: string | null;
   resolution_note: string | null;
+};
+
+export type AnnouncementRow = {
+  id: string;
+  title: string;
+  content: string;
+  category: 'Circular' | 'Exam' | 'Academic' | 'General';
+  priority: 'urgent' | 'high' | 'normal';
+  target_role: 'all' | 'students' | 'teachers' | 'class_teachers';
+  college_id?: string | null;
+  classroom_id?: string | null;
+  subject_id?: string | null;
+  author_id?: string | null;
+  author_name: string;
+  author_role: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AnnouncementInsert = {
+  id?: string;
+  title: string;
+  content: string;
+  category?: 'Circular' | 'Exam' | 'Academic' | 'General';
+  priority?: 'urgent' | 'high' | 'normal';
+  target_role?: 'all' | 'students' | 'teachers' | 'class_teachers';
+  college_id?: string | null;
+  classroom_id?: string | null;
+  subject_id?: string | null;
+  author_id?: string | null;
+  author_name: string;
+  author_role: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type AnnouncementUpdate = Partial<
+  Omit<AnnouncementRow, 'id' | 'created_at' | 'updated_at'>
+>;
+
+export type NotificationType =
+  | 'attendance_warning'
+  | 'attendance_critical'
+  | 'ia_warning'
+  | 'ia_decline'
+  | 'assignment_overdue'
+  | 'join_request'
+  | 'correction_request'
+  | 'system';
+
+export type NotificationSeverity = 'critical' | 'high' | 'normal' | 'low';
+
+export type NotificationRelatedRecordType =
+  | 'classroom'
+  | 'subject'
+  | 'attendance'
+  | 'ia_marks'
+  | 'join_request'
+  | 'correction_request';
+
+export type NotificationRow = {
+  id: string;
+  recipient_id: string;
+  title: string;
+  message: string;
+  type: NotificationType;
+  severity: NotificationSeverity;
+  related_record_type: NotificationRelatedRecordType | null;
+  related_record_id: string | null;
+  classroom_id: string | null;
+  subject_id: string | null;
+  college_id: string | null;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type NotificationInsert = {
+  id?: string;
+  recipient_id: string;
+  title: string;
+  message: string;
+  type: NotificationType;
+  severity?: NotificationSeverity;
+  related_record_type?: NotificationRelatedRecordType | null;
+  related_record_id?: string | null;
+  classroom_id?: string | null;
+  subject_id?: string | null;
+  college_id?: string | null;
+  is_read?: boolean;
+  read_at?: string | null;
+  created_at?: string;
+};
+
+export type NotificationUpdate = {
+  is_read?: boolean;
+  read_at?: string | null;
+};
+
+export type PersistentAssignmentRow = {
+  id: string;
+  classroom_id: string;
+  subject_id: string;
+  title: string;
+  instructions: string;
+  due_date: string;
+  max_marks: number;
+  attachment_path: string | null;
+  college_id: string | null;
+  status: 'active' | 'evaluating' | 'closed';
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PersistentAssignmentInsert = {
+  id?: string;
+  classroom_id: string;
+  subject_id: string;
+  title: string;
+  instructions?: string;
+  due_date: string;
+  max_marks?: number;
+  attachment_path?: string | null;
+  college_id?: string | null;
+  status?: 'active' | 'evaluating' | 'closed';
+  created_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type PersistentAssignmentUpdate = Partial<
+  Omit<PersistentAssignmentRow, 'id' | 'created_at' | 'updated_at'>
+>;
+
+export type AssignmentSubmissionRow = {
+  id: string;
+  assignment_id: string;
+  student_id: string;
+  file_path: string;
+  file_name: string;
+  file_size: number | null;
+  notes: string;
+  submitted_at: string;
+  is_late: boolean;
+  marks_obtained: number | null;
+  feedback: string | null;
+  graded_by: string | null;
+  graded_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AssignmentSubmissionInsert = {
+  id?: string;
+  assignment_id: string;
+  student_id?: string;
+  file_path: string;
+  file_name?: string;
+  file_size?: number | null;
+  notes?: string;
+  submitted_at?: string;
+  is_late?: boolean;
+  marks_obtained?: number | null;
+  feedback?: string | null;
+  graded_by?: string | null;
+  graded_at?: string | null;
+};
+
+export type AssignmentSubmissionUpdate = {
+  file_path?: string;
+  file_name?: string;
+  file_size?: number | null;
+  notes?: string;
+  marks_obtained?: number | null;
+  feedback?: string | null;
+  graded_by?: string | null;
+  graded_at?: string | null;
 };
 
 export type CorrectionRequestInsert = {
@@ -300,6 +480,12 @@ export type AcademicConfigRow = {
   semester_type: 'Odd' | 'Even';
   alert_evaluation_frequency: 'Daily' | 'Weekly' | 'Realtime';
   auto_notify_mentors: boolean;
+  college_name?: string;
+  college_code?: string;
+  affiliation?: string;
+  contact_email?: string;
+  contact_phone?: string;
+  departments?: string[];
   created_at: string;
   updated_at: string;
 };
@@ -387,6 +573,30 @@ export interface Database {
         Row: AcademicConfigRow;
         Insert: Omit<AcademicConfigRow, 'created_at' | 'updated_at'> & { id?: number };
         Update: AcademicConfigUpdate;
+        Relationships: [];
+      };
+      announcements: {
+        Row: AnnouncementRow;
+        Insert: AnnouncementInsert;
+        Update: AnnouncementUpdate;
+        Relationships: [];
+      };
+      notifications: {
+        Row: NotificationRow;
+        Insert: NotificationInsert;
+        Update: NotificationUpdate;
+        Relationships: [];
+      };
+      assignments: {
+        Row: PersistentAssignmentRow;
+        Insert: PersistentAssignmentInsert;
+        Update: PersistentAssignmentUpdate;
+        Relationships: [];
+      };
+      assignment_submissions: {
+        Row: AssignmentSubmissionRow;
+        Insert: AssignmentSubmissionInsert;
+        Update: AssignmentSubmissionUpdate;
         Relationships: [];
       };
     };

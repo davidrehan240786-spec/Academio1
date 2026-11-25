@@ -15,12 +15,16 @@ import {
   CheckCircle2,
   AlertCircle,
   UserPlus,
+  Loader2,
+  Download,
   RefreshCw,
   Lock,
   MessageSquare,
   Check,
-  RotateCcw
+  RotateCcw,
+  Megaphone
 } from 'lucide-react';
+import { AnnouncementsView } from '../../announcements/AnnouncementsView';
 import { useApp } from '../../../context/AppContext';
 import { studentRahulAttendance, studentRahulIAMarks } from '../../../data/mockData';
 import { CorrectionRequest } from '../../../types/academic';
@@ -48,6 +52,12 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     setCurrentPage,
     alerts,
     assignments,
+    assignmentsLoading,
+    assignmentsError,
+    fetchAssignments,
+    submitAssignmentSolution,
+    downloadAssignmentFile,
+    announcements,
     correctionRequests,
     showToast,
     logActivity,
@@ -388,7 +398,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
   const [subjectAttendance] = useState(studentRahulAttendance);
   const effectiveAttendance = isLive ? liveAttendanceList : subjectAttendance;
   const effectiveIAMarks = isLive ? liveIAMarksList : studentRahulIAMarks;
-  const effectiveAssignments = isLive ? [] : assignments;
+  const effectiveAssignments = assignments;
 
   // Derived Alerts: computed strictly from actual attendance in Live Mode
   const effectiveAlerts = isLive
@@ -468,6 +478,8 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
   const [selectedAssignmentToSubmit, setSelectedAssignmentToSubmit] = useState<any | null>(null);
   const [submissionNotes, setSubmissionNotes] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [submissionFile, setSubmissionFile] = useState<File | null>(null);
+  const [isSubmittingAssignment, setIsSubmittingAssignment] = useState(false);
 
   // Session & Logout Dialog State
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
@@ -617,17 +629,39 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
   };
 
   // Submit assignment handler
-  const handleAssignmentSubmit = (e: React.FormEvent) => {
+  const handleAssignmentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadedFileName) {
+    if (!uploadedFileName && !submissionFile) {
       showToast('Please choose or upload a solution file', 'error');
       return;
     }
-    showToast(`Successfully submitted "${selectedAssignmentToSubmit.title}" to ${selectedAssignmentToSubmit.teacherName}!`, 'success');
-    logActivity('Assignment Submitted', studentProfile.name, 'Student', `Submitted solution for ${selectedAssignmentToSubmit.title}`);
-    setSelectedAssignmentToSubmit(null);
-    setUploadedFileName('');
-    setSubmissionNotes('');
+    if (!selectedAssignmentToSubmit) return;
+
+    setIsSubmittingAssignment(true);
+    try {
+      if (isLive && submissionFile) {
+        const success = await submitAssignmentSolution(
+          selectedAssignmentToSubmit.id,
+          submissionFile,
+          submissionNotes
+        );
+        if (success) {
+          setSelectedAssignmentToSubmit(null);
+          setUploadedFileName('');
+          setSubmissionFile(null);
+          setSubmissionNotes('');
+        }
+      } else {
+        showToast(`Successfully submitted "${selectedAssignmentToSubmit.title}" to ${selectedAssignmentToSubmit.teacherName}!`, 'success');
+        logActivity('Assignment Submitted', studentProfile.name, 'Student', `Submitted solution for ${selectedAssignmentToSubmit.title}`);
+        setSelectedAssignmentToSubmit(null);
+        setUploadedFileName('');
+        setSubmissionFile(null);
+        setSubmissionNotes('');
+      }
+    } finally {
+      setIsSubmittingAssignment(false);
+    }
   };
 
   // Save profile edits
@@ -1038,6 +1072,60 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Latest Announcements & Notices Preview */}
+      <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200/90 shadow-xs space-y-3">
+        <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center gap-1.5 font-bold text-slate-800">
+            <Megaphone size={14} className="text-blue-600" />
+            <span>Campus Announcements & Circulars</span>
+            <span className="text-[10px] bg-blue-50 text-blue-700 px-1.5 py-0.2 rounded-full border border-blue-200">
+              {announcements.length}
+            </span>
+          </div>
+          <button
+            onClick={() => setCurrentPage('announcements')}
+            className="text-[11px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5 hover:underline"
+          >
+            <span>View All</span>
+            <ChevronRight size={12} />
+          </button>
+        </div>
+
+        {announcements.length === 0 ? (
+          <div className="p-4 text-center text-xs text-slate-400 bg-slate-50/50 rounded-lg border border-dashed border-slate-200">
+            No active announcements or circulars for your department.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {announcements.slice(0, 2).map((ann) => (
+              <div
+                key={ann.id}
+                onClick={() => setCurrentPage('announcements')}
+                className="p-3 rounded-lg border border-slate-200/80 bg-slate-50/40 hover:bg-blue-50/30 hover:border-blue-200 transition-all cursor-pointer space-y-1.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded border ${
+                    ann.priority === 'urgent'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : ann.priority === 'high'
+                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                  }`}>
+                    {ann.priority}
+                  </span>
+                  <span className="text-[10px] text-slate-400">{ann.date || ann.createdAt?.split('T')[0]}</span>
+                </div>
+                <h4 className="font-bold text-xs text-slate-900 line-clamp-1">{ann.title}</h4>
+                <p className="text-[11px] text-slate-600 line-clamp-2">{ann.content}</p>
+                <p className="text-[10px] text-slate-400 font-medium pt-1 border-t border-slate-100">
+                  By {ann.authorName} ({ann.authorRole})
+                </p>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -1851,12 +1939,42 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                 </button>
               ))}
             </div>
-            <span className="text-xs text-gray-400 font-medium">
-              Showing {effectiveAssignments.length} Total Coursework Tasks
-            </span>
+            <div className="flex items-center gap-2">
+              {isLive && (
+                <button
+                  onClick={() => fetchAssignments()}
+                  disabled={assignmentsLoading}
+                  className="px-3 py-1 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  title="Refresh coursework assignments"
+                >
+                  <RefreshCw size={12} className={assignmentsLoading ? 'animate-spin' : ''} />
+                  <span>Refresh</span>
+                </button>
+              )}
+              <span className="text-xs text-gray-400 font-medium">
+                Showing {effectiveAssignments.length} Total Coursework Tasks
+              </span>
+            </div>
           </div>
 
-          {effectiveAssignments.length === 0 ? (
+          {assignmentsError && (
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-700 flex items-center justify-between gap-3">
+              <span>Error loading assignments: {assignmentsError}</span>
+              <button
+                onClick={() => fetchAssignments()}
+                className="px-3 py-1 bg-rose-600 text-white rounded-lg font-bold hover:bg-rose-700 transition-colors"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {assignmentsLoading ? (
+            <div className="bg-white p-12 rounded-2xl border border-gray-100 shadow-sm text-center space-y-3">
+              <Loader2 size={24} className="animate-spin mx-auto text-gray-400" />
+              <p className="text-xs text-gray-500">Loading assignments and coursework deadlines...</p>
+            </div>
+          ) : effectiveAssignments.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border border-gray-100 shadow-sm text-center space-y-3">
               <div className="size-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                 <ClipboardList size={24} />
@@ -1911,6 +2029,19 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                             {asg.dueDate}
                           </span>
                         </div>
+
+                        {asg.attachmentPath && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const url = await downloadAssignmentFile(asg.attachmentPath!);
+                              if (url) window.open(url, '_blank');
+                            }}
+                            className="w-full py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 font-bold text-[11px] rounded-xl border border-gray-200 transition-colors flex items-center justify-center gap-1.5"
+                          >
+                            <Download size={12} /> View Assignment Brief / Attachment
+                          </button>
+                        )}
 
                         {!isSubmitted ? (
                           <button
@@ -2164,6 +2295,8 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     switch (currentPage) {
       case 'dashboard':
         return renderDashboard();
+      case 'announcements':
+        return <AnnouncementsView onBack={() => setCurrentPage('dashboard')} />;
       case 'profile':
       case 'settings':
         return renderProfile();
@@ -2378,6 +2511,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                   id="solution-upload"
                   onChange={e => {
                     if (e.target.files?.[0]) {
+                      setSubmissionFile(e.target.files[0]);
                       setUploadedFileName(e.target.files[0].name);
                     }
                   }}
@@ -2407,6 +2541,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={isSubmittingAssignment}
                   onClick={() => setSelectedAssignmentToSubmit(null)}
                   className="px-4 py-2 rounded-xl text-gray-600 hover:bg-gray-100 font-bold text-xs"
                 >
@@ -2414,9 +2549,17 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-black text-white hover:bg-gray-800 font-black text-xs"
+                  disabled={isSubmittingAssignment}
+                  className="px-5 py-2 rounded-xl bg-black text-white hover:bg-gray-800 font-black text-xs flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  Confirm Submission
+                  {isSubmittingAssignment ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" />
+                      <span>Submitting...</span>
+                    </>
+                  ) : (
+                    <span>Confirm Submission</span>
+                  )}
                 </button>
               </div>
             </form>

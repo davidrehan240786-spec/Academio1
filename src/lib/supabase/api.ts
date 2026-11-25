@@ -31,6 +31,19 @@ import type {
   CorrectionRequestRow,
   CorrectionRequestInsert,
   AcademicConfigRow,
+  AcademicConfigUpdate,
+  AnnouncementRow,
+  AnnouncementInsert,
+  AnnouncementUpdate,
+  NotificationRow,
+  NotificationInsert,
+  NotificationUpdate,
+  PersistentAssignmentRow,
+  PersistentAssignmentInsert,
+  PersistentAssignmentUpdate,
+  AssignmentSubmissionRow,
+  AssignmentSubmissionInsert,
+  AssignmentSubmissionUpdate,
   ProfileUpdates,
   StudentProfileUpdates,
   AdminProfileUpdates,
@@ -1350,22 +1363,447 @@ export async function fetchAcademicConfig(): Promise<Result<AcademicConfigRow>> 
 }
 
 /**
- * Update academic configuration parameters via secure admin RPC.
- * Administrator-only operation.
+ * Update academic configuration settings (attendance thresholds, semester, academic year).
+ * Restricted to administrators under RLS.
  */
 export async function adminUpdateAcademicConfig(
-  params: Partial<AcademicConfigRow>
+  updates: AcademicConfigUpdate
 ): Promise<Result<AcademicConfigRow>> {
-  const { data, error } = await supabase.rpc('admin_update_academic_config', {
-    p_min_attendance_percent: params.min_attendance_percent ?? null,
-    p_attendance_warning_percent: params.attendance_warning_percent ?? null,
-    p_attendance_critical_percent: params.attendance_critical_percent ?? null,
-    p_ia_warning_threshold_percent: params.ia_warning_threshold_percent ?? null,
-    p_academic_year: params.academic_year ?? null,
-    p_semester_type: params.semester_type ?? null,
-    p_alert_evaluation_frequency: params.alert_evaluation_frequency ?? null,
-    p_auto_notify_mentors: params.auto_notify_mentors ?? null,
-  });
+  const { data, error } = await supabase
+    .from('academic_config')
+    .update(updates)
+    .eq('id', 1)
+    .select()
+    .single();
+
   if (error) return fail(error.message);
   return ok(data as AcademicConfigRow);
 }
+
+// ─── Announcements & Circulars ───────────────────────────────────────────────
+
+/**
+ * List announcements visible to the authenticated caller under RLS.
+ * Gracefully handles 42P01 if migration 011 has not yet been applied to cloud.
+ */
+export async function listAnnouncements(options?: {
+  classroomId?: string;
+  subjectId?: string;
+}): Promise<Result<AnnouncementRow[]>> {
+  let query = supabase
+    .from('announcements')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (options?.classroomId) {
+    query = query.eq('classroom_id', options.classroomId);
+  }
+  if (options?.subjectId) {
+    query = query.eq('subject_id', options.subjectId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    if (error.code === '42P01' || error.message?.includes('does not exist')) {
+      return ok([]);
+    }
+    return fail(error.message);
+  }
+  return ok((data as AnnouncementRow[]) || []);
+}
+
+/**
+ * Publish a new announcement or circular.
+ * RLS enforces author role and classroom/subject authorization.
+ */
+export async function insertAnnouncement(
+  ann: AnnouncementInsert
+): Promise<Result<AnnouncementRow>> {
+  const { data, error } = await supabase
+    .from('announcements')
+    .insert([ann])
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as AnnouncementRow);
+}
+
+/**
+ * Update an existing announcement.
+ * Restricted to administrators and original authors under RLS.
+ */
+export async function updateAnnouncement(
+  id: string,
+  updates: AnnouncementUpdate
+): Promise<Result<AnnouncementRow>> {
+  const { data, error } = await supabase
+    .from('announcements')
+    .update(updates)
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as AnnouncementRow);
+}
+
+/**
+ * Delete an announcement.
+ * Restricted to administrators and original authors under RLS.
+ */
+export async function deleteAnnouncement(
+  id: string
+): Promise<Result<boolean>> {
+  const { error } = await supabase
+    .from('announcements')
+    .delete()
+    .eq('id', id);
+
+  if (error) return fail(error.message);
+  return ok(true);
+}
+
+// ─── In-App Notifications & Academic Alerts (Phase 2.2) ──────────────────────
+
+/**
+ * List in-app notifications visible to the authenticated caller under RLS.
+ * Gracefully handles 42P01 if migration 012 has not yet been applied to Supabase.
+ */
+export async function listNotifications(options?: {
+  unreadOnly?: boolean;
+  limit?: number;
+}): Promise<Result<NotificationRow[]>> {
+  let query = supabase
+    .from('notifications')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (options?.unreadOnly) {
+    query = query.eq('is_read', false);
+  }
+
+  if (options?.limit && options.limit > 0) {
+    query = query.limit(options.limit);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    if (error.code === '42P01' || error.message?.includes('does not exist')) {
+      return ok([]);
+    }
+    return fail(error.message);
+  }
+  return ok((data as NotificationRow[]) || []);
+}
+
+/**
+ * Mark a single notification as read.
+ * Caller must be the recipient (or admin) under RLS.
+ */
+export async function markNotificationAsRead(
+  id: string
+): Promise<Result<NotificationRow>> {
+  const { data, error } = await supabase
+    .from('notifications')
+    .update({
+      is_read: true,
+      read_at: new Date().toISOString(),
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as NotificationRow);
+}
+
+/**
+ * Mark all unread notifications as read for the authenticated recipient.
+ */
+export async function markAllNotificationsAsRead(): Promise<Result<boolean>> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.user?.id) {
+    return fail('Authentication required to mark notifications as read');
+  }
+
+  const { error } = await supabase
+    .from('notifications')
+    .update({
+      is_read: true,
+      read_at: new Date().toISOString(),
+    })
+    .eq('recipient_id', session.user.id)
+    .eq('is_read', false);
+
+  if (error) {
+    if (error.code === '42P01' || error.message?.includes('does not exist')) {
+      return ok(true);
+    }
+    return fail(error.message);
+  }
+  return ok(true);
+}
+
+/**
+ * Insert a persistent academic alert or in-app notification.
+ * Protected by role-based RLS on public.notifications.
+ */
+export async function insertNotification(
+  notif: NotificationInsert
+): Promise<Result<NotificationRow>> {
+  const { data, error } = await supabase
+    .from('notifications')
+    .insert([notif])
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as NotificationRow);
+}
+
+/**
+ * Delete / dismiss a notification.
+ * Restricted to administrators and recipient under RLS.
+ */
+export async function deleteNotification(
+  id: string
+): Promise<Result<boolean>> {
+  const { error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('id', id);
+
+  if (error) return fail(error.message);
+  return ok(true);
+}
+
+// ─── Persistent Assignments & Submissions (Phase 2.3) ────────────────────────
+
+export interface ListAssignmentsFilter {
+  classroomId?: string;
+  subjectId?: string;
+  collegeId?: string;
+}
+
+/**
+ * List persistent assignments visible to the caller per RLS.
+ * Handles missing table (42P01) gracefully.
+ */
+export async function listPersistentAssignments(
+  filter?: ListAssignmentsFilter
+): Promise<Result<PersistentAssignmentRow[]>> {
+  let query = supabase
+    .from('assignments')
+    .select('*')
+    .order('due_date', { ascending: true });
+
+  if (filter?.classroomId) {
+    query = query.eq('classroom_id', filter.classroomId);
+  }
+  if (filter?.subjectId) {
+    query = query.eq('subject_id', filter.subjectId);
+  }
+  if (filter?.collegeId && filter.collegeId !== 'all') {
+    query = query.or(`college_id.eq.${filter.collegeId},college_id.eq.all,college_id.is.null`);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    if (error.code === '42P01') {
+      return ok([] as PersistentAssignmentRow[]);
+    }
+    return fail(error.message);
+  }
+
+  return ok((data ?? []) as PersistentAssignmentRow[]);
+}
+
+/**
+ * Create a new assignment.
+ * Caller must be authorized (admin, or assigned class/subject teacher).
+ */
+export async function insertPersistentAssignment(
+  payload: PersistentAssignmentInsert
+): Promise<Result<PersistentAssignmentRow>> {
+  const { data, error } = await supabase
+    .from('assignments')
+    .insert([payload])
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as PersistentAssignmentRow);
+}
+
+/**
+ * Update an assignment (title, instructions, due_date, max_marks, status, etc.).
+ */
+export async function updatePersistentAssignment(
+  assignmentId: string,
+  updates: PersistentAssignmentUpdate
+): Promise<Result<PersistentAssignmentRow>> {
+  const { data, error } = await supabase
+    .from('assignments')
+    .update(updates)
+    .eq('id', assignmentId)
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as PersistentAssignmentRow);
+}
+
+/**
+ * Delete an assignment.
+ */
+export async function deletePersistentAssignment(
+  assignmentId: string
+): Promise<Result<boolean>> {
+  const { error } = await supabase
+    .from('assignments')
+    .delete()
+    .eq('id', assignmentId);
+
+  if (error) return fail(error.message);
+  return ok(true);
+}
+
+/**
+ * List submissions for an assignment or for the student caller.
+ */
+export async function listAssignmentSubmissions(
+  assignmentId?: string,
+  studentId?: string
+): Promise<Result<AssignmentSubmissionRow[]>> {
+  let query = supabase
+    .from('assignment_submissions')
+    .select('*')
+    .order('submitted_at', { ascending: false });
+
+  if (assignmentId) {
+    query = query.eq('assignment_id', assignmentId);
+  }
+  if (studentId) {
+    query = query.eq('student_id', studentId);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    if (error.code === '42P01') {
+      return ok([] as AssignmentSubmissionRow[]);
+    }
+    return fail(error.message);
+  }
+
+  return ok((data ?? []) as AssignmentSubmissionRow[]);
+}
+
+/**
+ * Submit or update a student assignment submission.
+ */
+export async function submitStudentAssignment(
+  payload: AssignmentSubmissionInsert
+): Promise<Result<AssignmentSubmissionRow>> {
+  // Try upsert on (assignment_id, student_id)
+  const { data, error } = await supabase
+    .from('assignment_submissions')
+    .upsert([payload], { onConflict: 'assignment_id,student_id' })
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as AssignmentSubmissionRow);
+}
+
+/**
+ * Grade a student assignment submission (teachers/admin only).
+ */
+export async function gradeAssignmentSubmission(
+  submissionId: string,
+  marksObtained: number,
+  feedback?: string
+): Promise<Result<AssignmentSubmissionRow>> {
+  const updates: AssignmentSubmissionUpdate = {
+    marks_obtained: marksObtained,
+    feedback: feedback ?? null,
+  };
+
+  const { data, error } = await supabase
+    .from('assignment_submissions')
+    .update(updates)
+    .eq('id', submissionId)
+    .select()
+    .single();
+
+  if (error) return fail(error.message);
+  return ok(data as AssignmentSubmissionRow);
+}
+
+// ─── Supabase Storage for Assignments & Submissions ──────────────────────────
+
+/**
+ * Upload an assignment attachment file (instructions, brief, dataset, template).
+ * Returns the storage path.
+ */
+export async function uploadAssignmentAttachment(
+  assignmentId: string,
+  file: File
+): Promise<Result<{ path: string; fullPath: string }>> {
+  const fileExt = file.name.split('.').pop();
+  const sanitizedName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+  const filePath = `attachments/${assignmentId}/${Date.now()}_${sanitizedName}`;
+
+  const { data, error } = await supabase.storage
+    .from('assignments')
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+    });
+
+  if (error) return fail(error.message);
+  return ok({ path: data.path, fullPath: data.fullPath });
+}
+
+/**
+ * Upload a student submission file (solution, zip, pdf, code).
+ * Returns the storage path.
+ */
+export async function uploadSubmissionFile(
+  assignmentId: string,
+  studentId: string,
+  file: File
+): Promise<Result<{ path: string; fullPath: string }>> {
+  const sanitizedName = file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
+  const filePath = `submissions/${assignmentId}/${studentId}/${Date.now()}_${sanitizedName}`;
+
+  const { data, error } = await supabase.storage
+    .from('assignments')
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+    });
+
+  if (error) return fail(error.message);
+  return ok({ path: data.path, fullPath: data.fullPath });
+}
+
+/**
+ * Create a signed download URL for an assignment file or student submission.
+ */
+export async function getAssignmentFileUrl(
+  path: string,
+  expiresInSeconds: number = 3600
+): Promise<Result<string>> {
+  const { data, error } = await supabase.storage
+    .from('assignments')
+    .createSignedUrl(path, expiresInSeconds);
+
+  if (error) return fail(error.message);
+  return ok(data.signedUrl);
+}
+
+
+

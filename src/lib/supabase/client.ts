@@ -49,3 +49,31 @@ export const supabase = createClient<Database>(
     },
   }
 );
+
+/**
+ * Validates production environment configuration and returns system diagnostic metrics.
+ */
+export interface ProductionDiagnostics {
+  isConfigured: boolean;
+  urlValid: boolean;
+  keyValid: boolean;
+  authPersistence: boolean;
+  environment: 'production' | 'development';
+  timestamp: string;
+}
+
+export function validateProductionConfig(): ProductionDiagnostics {
+  const url = (import.meta.env.VITE_SUPABASE_URL as string) || '';
+  const key = (import.meta.env.VITE_SUPABASE_ANON_KEY as string) || '';
+  const urlValid = Boolean(url.startsWith('https://') && url.includes('.supabase.co'));
+  const keyValid = Boolean(key.length > 20 && !key.includes('placeholder'));
+
+  return {
+    isConfigured: isSupabaseConfigured,
+    urlValid,
+    keyValid,
+    authPersistence: true,
+    environment: import.meta.env.PROD ? 'production' : 'development',
+    timestamp: new Date().toISOString(),
+  };
+}

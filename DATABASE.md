@@ -31,6 +31,13 @@ erDiagram
     subjects ||--o{ attendance_records : "tracked in"
     subjects ||--o{ ia_marks : "tested in"
     subjects ||--o{ assignment_marks : "graded in"
+    subjects ||--o{ assignments : "coursework assigned in"
+
+    classrooms ||--o{ assignments : "assigned to"
+    assignments ||--o{ assignment_submissions : "submitted for"
+    profiles ||--o{ assignment_submissions : "submitted by"
+    profiles ||--o{ notifications : "receives"
+    profiles ||--o{ announcements : "authored by"
 ```
 
 ---

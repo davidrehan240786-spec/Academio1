@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <defs>
+    <linearGradient id="acadGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+  <!-- Background Rounded Rect -->
+  <rect width="192" height="192" rx="42" fill="url(#acadGrad)" />
+  <!-- Academic Shield / Crest Outer -->
+  <path d="M96 36 L144 56 V102 C144 130 122 152 96 160 C70 152 48 130 48 102 V56 Z" fill="none" stroke="url(#accentGrad)" stroke-width="6" stroke-linejoin="round" />
+  <!-- Graduation Cap Insignia -->
+  <polygon points="96,62 136,80 96,98 56,80" fill="url(#accentGrad)" opacity="0.95" />
+  <path d="M72 88 V112 C72 120 83 126 96 126 C109 126 120 120 120 112 V88" fill="none" stroke="#f8fafc" stroke-width="5" stroke-linecap="round" />
+  <line x1="136" y1="80" x2="136" y2="114" stroke="#f8fafc" stroke-width="4" stroke-linecap="round" />
+  <circle cx="136" cy="116" r="4" fill="#38bdf8" />
+</svg>

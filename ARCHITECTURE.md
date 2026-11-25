@@ -62,7 +62,7 @@ Academio implements a deliberate **dual-mode runtime pattern** to allow rapid ev
 - **Activation**: Triggered automatically when both `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are populated in `.env.local`.
 - **Identity & Auth**: Managed by Supabase GoTrue. Sessions are stored in browser localStorage under Supabase's managed key.
 - **Role Authority**: Strictly derived from `public.profiles.role` via `fetchProfile(user.id)` and `getMyRole()`. The frontend never allows client-side role toggling or demo overrides in live mode.
-- **Data Persistence**: Classrooms, enrollments, subjects, attendance records, and internal assessment marks are queried and mutated against PostgreSQL via PostgREST and RPC functions.
+- **Data Persistence**: Classrooms, enrollments, subjects, attendance records, IA marks, audit logs, correction requests, academic config, announcements, notifications, assignments, submissions, and storage attachments are queried and mutated against PostgreSQL and Supabase Storage via PostgREST, Storage API, and RPC functions.
 
 ### 2.2 Offline Demo Mode (`isSupabaseConfigured === false`)
 - **Activation**: Triggered when environment variables are omitted, blank, or placeholder strings.

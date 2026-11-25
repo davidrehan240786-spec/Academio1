@@ -42,10 +42,10 @@ All agents operating within this repository must strictly adhere to these rules 
 ## 3. Database Migration Protocols
 
 ### 3.1 Immutability of Existing Migrations
-- **Rule**: Existing migration files (`001_initial_schema.sql`, `002_add_department_to_profiles.sql`, `003_fix_classrooms_and_profile_permissions.sql`) are immutable. They reflect already-deployed database states.
+- **Rule**: Existing migration files (`001` through `013`) are immutable. They reflect already-deployed or standardized database states.
 - **Enforcement**:
-  - Never edit or rewrite previously applied migration files.
-  - All new database tables, columns, indexes, or RLS adjustments must be packaged in a new sequential migration file (e.g., `004_<descriptive_name>.sql`).
+  - Never edit or rewrite previously applied migration files (`001_initial_schema.sql` through `013_assignments.sql`).
+  - All new database tables, columns, indexes, or RLS adjustments must be packaged in a new sequential migration file (e.g., `014_<descriptive_name>.sql`).
 
 ### 3.2 Migration Writing Standards
 - Every migration must be wrapped in a transaction block:
