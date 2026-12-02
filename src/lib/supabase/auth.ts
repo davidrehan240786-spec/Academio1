@@ -273,8 +273,63 @@ export async function resetPasswordForEmail(email: string): Promise<AuthResult> 
 }
 
 /**
+ * Validate password complexity for Academio accounts.
+ * Requires >= 8 chars with uppercase, lowercase, digit, and special character.
+ */
+export function validateStrongPassword(password: string): string | null {
+  if (!password || password.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Password must include at least one uppercase letter.';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Password must include at least one lowercase letter.';
+  }
+  if (!/[0-9]/.test(password)) {
+    return 'Password must include at least one number.';
+  }
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return 'Password must include at least one special character (e.g. @, #, $, !).';
+  }
+  return null;
+}
+
+/**
+ * Generates a compliant 12-character strong temporary password for provisioned accounts.
+ */
+export function generateStrongTempPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const specials = '@#$%!&*?';
+  const all = upper + lower + digits + specials;
+  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
+  const chars = [
+    pick(upper),
+    pick(upper),
+    pick(lower),
+    pick(lower),
+    pick(digits),
+    pick(digits),
+    pick(specials),
+    pick(specials),
+    pick(all),
+    pick(all),
+    pick(all),
+    pick(all),
+  ];
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+/**
  * Updates the password for the currently authenticated user in GoTrue.
  * Must be executed while an active recovery or authenticated session exists.
+ * Clears the mandatory first-login password change flag upon success.
  */
 export async function updatePassword(newPassword: string): Promise<AuthResult<AuthUser>> {
   if (!isSupabaseConfigured) {
@@ -284,14 +339,28 @@ export async function updatePassword(newPassword: string): Promise<AuthResult<Au
     };
   }
 
-  if (!newPassword || newPassword.length < 6) {
+  const strengthError = validateStrongPassword(newPassword);
+  if (strengthError) {
     return {
       data: null,
-      error: 'Password must be at least 6 characters long.',
+      error: strengthError,
       errorDetails: {
-        message: 'Password too short.',
+        message: strengthError,
         code: 'validation_failed',
         status: 400,
+      },
+    };
+  }
+
+  const { data: sessionCheck } = await supabase.auth.getSession();
+  if (!sessionCheck.session) {
+    return {
+      data: null,
+      error: 'Your invitation or password reset session has expired or is invalid. Please request a new link.',
+      errorDetails: {
+        message: 'No active authentication session for password update.',
+        code: 'session_missing',
+        status: 401,
       },
     };
   }
@@ -307,9 +376,15 @@ export async function updatePassword(newPassword: string): Promise<AuthResult<Au
       message: error.message,
     });
 
+    const lowerMsg = (error.message || '').toLowerCase();
+    const friendlyMessage =
+      lowerMsg.includes('session') || lowerMsg.includes('expired') || lowerMsg.includes('jwt')
+        ? 'Your invitation or password reset link has expired or is invalid. Please request a new link.'
+        : error.message;
+
     return {
       data: null,
-      error: error.message,
+      error: friendlyMessage,
       errorDetails: {
         message: error.message,
         code: error.code,
@@ -322,11 +397,58 @@ export async function updatePassword(newPassword: string): Promise<AuthResult<Au
     return { data: null, error: 'Password update succeeded but user profile was not returned.' };
   }
 
+  // Database trigger on auth.users clears must_change_password when encrypted_password changes;
+  // refresh profile to reflect the updated flag.
   const profile = await fetchProfile(data.user.id);
   return {
     data: { id: data.user.id, email: data.user.email, profile },
     error: null,
   };
+}
+
+/**
+ * Verify a Supabase Auth token_hash callback (used by invite, recovery, and email links).
+ * Never logs token values.
+ */
+export async function verifyAuthTokenHash(
+  tokenHash: string,
+  type: 'invite' | 'recovery' | 'signup' | 'magiclink' | 'email'
+): Promise<AuthResult> {
+  if (!isSupabaseConfigured) {
+    return {
+      data: null,
+      error: 'Supabase is not configured.',
+    };
+  }
+
+  const { error } = await supabase.auth.verifyOtp({
+    token_hash: tokenHash,
+    type,
+  });
+
+  if (error) {
+    console.warn('[Academio Auth] Token verification failed:', {
+      type,
+      status: error.status,
+      code: error.code,
+    });
+    const lowerMsg = (error.message || '').toLowerCase();
+    const friendlyMessage =
+      error.code === 'otp_expired' || lowerMsg.includes('expired') || lowerMsg.includes('invalid')
+        ? 'This invitation or password reset link has expired, is invalid, or has already been used.'
+        : error.message;
+    return {
+      data: null,
+      error: friendlyMessage,
+      errorDetails: {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      },
+    };
+  }
+
+  return { data: null, error: null };
 }
 
 // ─── Sign-in ──────────────────────────────────────────────────────────────────

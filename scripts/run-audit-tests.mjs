@@ -358,7 +358,7 @@ function validateProvisionInput(data) {
   return { valid: true };
 }
 
-assert(validateProvisionInput({ email: 'prof.sharma@rvce.edu.in', name: 'Dr. Sharma', role: 'class_teacher' }).valid, 'Valid faculty payload passes validation');
+assert(validateProvisionInput({ email: 'prof.sharma@jcet.edu.in', name: 'Dr. Sharma', role: 'class_teacher' }).valid, 'Valid faculty payload passes validation');
 assert(!validateProvisionInput({ email: 'bad-email', name: 'Dr. Sharma', role: 'class_teacher' }).valid, 'Malformed email fails validation');
 assert(!validateProvisionInput({ email: 'test@college.edu', name: 'A', role: 'teacher' }).valid, 'Single-character name (< 2 chars) fails validation');
 assert(!validateProvisionInput({ email: 'test@college.edu', name: 'Valid Name', role: 'super_admin' }).valid, 'Non-whitelisted role fails validation');
@@ -451,15 +451,15 @@ const justNow = new Date().toISOString();
 const fiveDaysAgo = new Date(Date.now() - 5 * 86400000).toISOString();
 
 // Case 1: Brand new unconfirmed user with no profile (safe to rollback)
-const orphanUser = { id: 'u1', email: 'test@rvce.edu.in', created_at: justNow, confirmed_at: null, email_confirmed_at: null };
+const orphanUser = { id: 'u1', email: 'test@jcet.edu.in', created_at: justNow, confirmed_at: null, email_confirmed_at: null };
 assert(shouldRollbackFailedInvite(orphanUser, null) === true, 'Finding 1: Newly created unconfirmed user without profile is safely rolled back on invitation failure');
 
 // Case 2: Existing unconfirmed user created days ago (must NOT delete)
-const oldUser = { id: 'u2', email: 'old@rvce.edu.in', created_at: fiveDaysAgo, confirmed_at: null, email_confirmed_at: null };
+const oldUser = { id: 'u2', email: 'old@jcet.edu.in', created_at: fiveDaysAgo, confirmed_at: null, email_confirmed_at: null };
 assert(shouldRollbackFailedInvite(oldUser, null) === false, 'Finding 1: Pre-existing user created earlier is protected from rollback');
 
 // Case 3: Confirmed user (must NOT delete)
-const confirmedUser = { id: 'u3', email: 'confirmed@rvce.edu.in', created_at: justNow, confirmed_at: justNow, email_confirmed_at: justNow };
+const confirmedUser = { id: 'u3', email: 'confirmed@jcet.edu.in', created_at: justNow, confirmed_at: justNow, email_confirmed_at: justNow };
 assert(shouldRollbackFailedInvite(confirmedUser, null) === false, 'Finding 1: Confirmed user is protected from rollback');
 
 // Case 4: User with existing profile (must NOT delete)
@@ -510,7 +510,7 @@ if (edgeFnExists) {
   assert(edgeCode.includes('SUPABASE_ANON_KEY') && edgeCode.includes('missingVars'), 'Edge function validates SUPABASE_ANON_KEY and reports missing variables');
   assert(edgeCode.includes('.from("class_teacher_assignments")') && edgeCode.includes('already has an assigned Class Teacher'), 'Edge function pre-checks class_teacher_assignments for 409 conflict');
   assert(edgeCode.includes('concurrentAssignment'), 'Edge function guards against concurrent duplicate class teacher assignments');
-  assert(edgeCode.includes('matchedUser') && edgeCode.includes('Date.now() - createdTime < 60000'), 'Edge function safeguards dual invitation rollback with age and profile checks');
+  assert(edgeCode.includes('rollbackAuthUser(adminClient, newUserId)'), 'Edge function rolls back partially created Auth user on profile or assignment failure');
 }
 
 // ─── 10. Auth Sanitization & Zero-Trust Role Hydration Regression Tests ─────────
@@ -543,22 +543,22 @@ assert(cleanedStorage.theme_mode === 'light', 'Unrelated application preferences
 // B. Demo Mode Substring Auto-Promotion Prevention
 function resolveDemoRole(cleanEmail) {
   const lower = cleanEmail.toLowerCase();
-  if (lower === 'admin@academio.edu' || lower === 'admin@rvce.edu.in' || lower === 'rehan@academio.edu') {
+  if (lower === 'admin@academio.edu' || lower === 'admin@jcet.edu.in' || lower === 'rehan@academio.edu') {
     return 'admin';
-  } else if (lower.startsWith('class.') || lower.includes('classteacher') || lower === 'srinivas.k@rvce.edu.in') {
+  } else if (lower.startsWith('class.') || lower.includes('classteacher') || lower === 'srinivas.k@jcet.edu.in') {
     return 'class_teacher';
-  } else if (lower.startsWith('teacher.') || lower === 'ananya.sharma@rvce.edu.in' || lower === 'teacher@academio.edu') {
+  } else if (lower.startsWith('teacher.') || lower === 'ananya.sharma@jcet.edu.in' || lower === 'teacher@academio.edu') {
     return 'teacher';
   }
   return 'student';
 }
 
 assert(resolveDemoRole('admissions@college.edu') === 'student', 'Demo Mode: admissions@college.edu is student, not admin');
-assert(resolveDemoRole('admin.student@rvce.edu.in') === 'student', 'Demo Mode: admin.student@rvce.edu.in is student, not admin');
+assert(resolveDemoRole('admin.student@jcet.edu.in') === 'student', 'Demo Mode: admin.student@jcet.edu.in is student, not admin');
 assert(resolveDemoRole('student@academio.edu') === 'student', 'Demo Mode: standard student email is student');
 assert(resolveDemoRole('admin@academio.edu') === 'admin', 'Demo Mode: exact verified admin email can sign in as admin');
 assert(resolveDemoRole('rehan@academio.edu') === 'admin', 'Demo Mode: exact platform owner email can sign in as admin');
-assert(resolveDemoRole('srinivas.k@rvce.edu.in') === 'class_teacher', 'Demo Mode: verified coordinator email signs in as class_teacher');
+assert(resolveDemoRole('srinivas.k@jcet.edu.in') === 'class_teacher', 'Demo Mode: verified coordinator email signs in as class_teacher');
 
 // C. Zero-Trust Role Hydration from Database Profile
 function hydrateRole(profile, cachedStorageRole) {
@@ -622,7 +622,7 @@ function validateResetRequestEmail(email) {
 assert(!validateResetRequestEmail('').valid, 'Password recovery rejects empty email');
 assert(!validateResetRequestEmail('   ').valid, 'Password recovery rejects whitespace email');
 assert(!validateResetRequestEmail('invalidemail').valid, 'Password recovery rejects email without @');
-assert(validateResetRequestEmail('student@rvce.edu.in').valid, 'Password recovery accepts valid email format');
+assert(validateResetRequestEmail('student@jcet.edu.in').valid, 'Password recovery accepts valid email format');
 
 function validatePasswordUpdate(newPassword, confirmPassword) {
   if (!newPassword || newPassword.length < 6) {
@@ -677,9 +677,9 @@ assert(
 );
 
 // D. Structural Code Verification for Recovery Flow
-const loginPagePath = path.resolve(process.cwd(), 'src/components/ui/animated-characters-login-page.tsx');
-if (fs.existsSync(loginPagePath)) {
-  const loginCode = fs.readFileSync(loginPagePath, 'utf8');
+const animatedLoginPagePath = path.resolve(process.cwd(), 'src/components/ui/animated-characters-login-page.tsx');
+if (fs.existsSync(animatedLoginPagePath)) {
+  const loginCode = fs.readFileSync(animatedLoginPagePath, 'utf8');
   assert(loginCode.includes('Forgot Password?'), 'Login page renders Forgot Password? action');
   assert(!loginCode.includes('alert("Use the 1-Click Demo role buttons'), 'Replaced alert placeholder in Forgot Key link');
   assert(loginCode.includes("tab === 'forgot-password'"), 'Login page contains forgot-password tab view');
@@ -967,9 +967,9 @@ if (fs.existsSync(appContextPath)) {
 }
 
 // E. AppLayout UI Verification
-const appLayoutPath = path.resolve(process.cwd(), 'src/components/layout/AppLayout.tsx');
-if (fs.existsSync(appLayoutPath)) {
-  const layoutCode = fs.readFileSync(appLayoutPath, 'utf8');
+const section13AppLayoutPath = path.resolve(process.cwd(), 'src/components/layout/AppLayout.tsx');
+if (fs.existsSync(section13AppLayoutPath)) {
+  const layoutCode = fs.readFileSync(section13AppLayoutPath, 'utf8');
   assert(layoutCode.includes('unreadNotificationsCount'), 'AppLayout uses unreadNotificationsCount for badge indicator');
   assert(layoutCode.includes('markAllNotificationsRead'), 'AppLayout implements markAllNotificationsRead action');
   assert(layoutCode.includes('markNotificationRead'), 'AppLayout implements markNotificationRead on notification click');
@@ -1084,7 +1084,7 @@ if (fs.existsSync(classTeacherPath)) {
   const ctCode = fs.readFileSync(classTeacherPath, 'utf8');
   assert(ctCode.includes('exportVTUFormAToExcel'), 'ClassTeacherViews connects exportVTUFormAToExcel');
   assert(ctCode.includes('printVTUFormAPDF'), 'ClassTeacherViews connects printVTUFormAPDF');
-  assert(ctCode.includes('Automated Attendance Intelligence Overview'), 'ClassTeacherViews presents shortage intelligence overview');
+  assert(ctCode.includes('SubjectTeachingWorkspace'), 'ClassTeacherViews renders subject-centric Teaching workspace');
 }
 
 if (fs.existsSync(teacherPath)) {
@@ -1244,7 +1244,317 @@ if (fs.existsSync(deploymentDocPath)) {
   assert(deployDoc.includes('assignment-attachments'), 'DEPLOYMENT.md documents Supabase Storage setup');
 }
 
-// ─── 18. Summary & Result Reporting ───────────────────────────────────────────
+// ─── 19. Phase 6: Complete College Management Workflows Verification ─────────
+console.log('\n--- Section 18: Phase 6 College Management Workflows Verification ---');
+const mig17Path = path.resolve(process.cwd(), 'supabase/migrations/017_college_management_workflows.sql');
+
+// A. Migration 017 Verification
+assert(fs.existsSync(mig17Path), 'Migration 017 exists on disk');
+if (fs.existsSync(mig17Path)) {
+  const mig17Code = fs.readFileSync(mig17Path, 'utf8');
+  assert(mig17Code.includes('guardian_name text'), 'Migration 017 adds guardian_name to profiles');
+  assert(mig17Code.includes('guardian_phone text'), 'Migration 017 adds guardian_phone to profiles');
+  assert(mig17Code.includes('guardian_email text'), 'Migration 017 adds guardian_email to profiles');
+  assert(mig17Code.includes('guardian_relation text'), 'Migration 017 adds guardian_relation to profiles');
+  assert(mig17Code.includes('preferred_contact_method text'), 'Migration 017 adds preferred_contact_method to profiles');
+  assert(mig17Code.includes('CREATE TABLE IF NOT EXISTS public.timetables'), 'Migration 017 creates public.timetables table');
+  assert(mig17Code.includes('ALTER TABLE public.timetables ENABLE ROW LEVEL SECURITY;'), 'Migration 017 enforces RLS on timetables');
+  assert(mig17Code.includes('transfer_student_classroom'), 'Migration 017 creates transfer_student_classroom RPC');
+  assert(mig17Code.includes('admin_promote_classroom_students'), 'Migration 017 creates admin_promote_classroom_students RPC');
+  assert(mig17Code.includes('respond_and_apply_correction_request'), 'Migration 017 creates respond_and_apply_correction_request RPC');
+  assert(mig17Code.includes("SET search_path = ''"), 'Migration 017 enforces search_path isolation across security definer RPCs');
+  assert(mig17Code.includes('REVOKE ALL ON FUNCTION'), 'Migration 017 revokes public execution from sensitive RPCs');
+}
+
+// B. Timetable and Academic Mappers Verification
+const mappersPath = path.resolve(process.cwd(), 'src/lib/mappers.ts');
+if (fs.existsSync(mappersPath)) {
+  const mappersContent = fs.readFileSync(mappersPath, 'utf8');
+  assert(mappersContent.includes('timetableRowToEntry'), 'mappers.ts implements timetableRowToEntry converter');
+  assert(mappersContent.includes('entryToTimetableRow'), 'mappers.ts implements entryToTimetableRow converter');
+  assert(mappersContent.includes('guardianName: profile.guardian_name'), 'mappers.ts maps guardian fields in profileToStudent');
+}
+
+// C. Exporter & Report Card Verification
+const exporterPath = path.resolve(process.cwd(), 'src/lib/vtu-exporter.ts');
+if (fs.existsSync(exporterPath)) {
+  const exporterContent = fs.readFileSync(exporterPath, 'utf8');
+  assert(exporterContent.includes('printStudentReportCardPDF'), 'vtu-exporter.ts exports printStudentReportCardPDF function');
+  assert(exporterContent.includes('OFFICIAL SEMESTER GRADE & ATTENDANCE REPORT CARD'), 'printStudentReportCardPDF produces official VTU report layout');
+}
+
+// ─── 20. End-to-End Comprehensive UI & Interactive Element Verification ──────
+console.log('\n--- Section 19: End-to-End Comprehensive UI & Interactive Element Verification ---');
+
+// A. Role Routing in Dashboard and AppLayout
+const dashboardPath = path.resolve(process.cwd(), 'src/components/Dashboard.tsx');
+if (fs.existsSync(dashboardPath)) {
+  const dashCode = fs.readFileSync(dashboardPath, 'utf8');
+  assert(dashCode.includes("currentRole === 'admin' && <AdminViews"), 'Dashboard routes to AdminViews for admin role');
+  assert(dashCode.includes("currentRole === 'class_teacher' && <ClassTeacherViews"), 'Dashboard routes to ClassTeacherViews for class_teacher role');
+  assert(dashCode.includes("currentRole === 'teacher' && <TeacherViews"), 'Dashboard routes to TeacherViews for teacher role');
+  assert(dashCode.includes("currentRole === 'student' && <StudentViews"), 'Dashboard routes to StudentViews for student role');
+}
+
+const section19LayoutPath = path.resolve(process.cwd(), 'src/components/layout/AppLayout.tsx');
+if (fs.existsSync(section19LayoutPath)) {
+  const layoutCode = fs.readFileSync(section19LayoutPath, 'utf8');
+  assert(layoutCode.includes('adminNavItems'), 'AppLayout defines admin navigation items');
+  assert(layoutCode.includes('classTeacherNavItems'), 'AppLayout defines class_teacher navigation items');
+  assert(layoutCode.includes('teacherNavItems'), 'AppLayout defines subject teacher navigation items');
+  assert(layoutCode.includes('studentNavItems'), 'AppLayout defines student navigation items');
+  assert(layoutCode.includes('setIsNotificationsOpen'), 'AppLayout implements interactive notification modal toggle');
+  assert(layoutCode.includes('setNotificationTab'), 'AppLayout supports tabs (alerts, notices, audit)');
+}
+
+// B. Class Teacher Interactive Actions
+const classTeacherViewsPath = path.resolve(process.cwd(), 'src/components/roles/classteacher/ClassTeacherViews.tsx');
+if (fs.existsSync(classTeacherViewsPath)) {
+  const ctCode = fs.readFileSync(classTeacherViewsPath, 'utf8');
+  assert(ctCode.includes('exportVTUFormAToExcel'), 'ClassTeacherViews connects VTU Form A Excel exporter');
+  assert(ctCode.includes('printVTUFormAPDF'), 'ClassTeacherViews connects VTU Form A PDF printer');
+  assert(ctCode.includes('setIsSectionTimetableOpen(true)'), 'ClassTeacherViews classroom header opens section timetable');
+  assert(ctCode.includes('sample_student_roster.csv'), 'ClassTeacherViews provides downloadable CSV template');
+  assert(ctCode.includes('AnnouncementsView'), 'ClassTeacherViews renders AnnouncementsView');
+}
+
+// C. Subject Teacher Interactive Actions
+const teacherViewsPath = path.resolve(process.cwd(), 'src/components/roles/teacher/TeacherViews.tsx');
+if (fs.existsSync(teacherViewsPath)) {
+  const tCode = fs.readFileSync(teacherViewsPath, 'utf8');
+  assert(tCode.includes('handleExportAssignmentMarksCSV'), 'TeacherViews implements assignment marks CSV export');
+  assert(tCode.includes('handleSaveAllAssignmentMarks'), 'TeacherViews implements marks save action');
+  assert(tCode.includes('respondToCorrectionRequest'), 'TeacherViews handles student dispute corrections');
+  assert(tCode.includes('IA Result Summary & Grade Distribution Breakdown'), 'TeacherViews renders continuous assessment distribution analytics');
+  assert(tCode.includes('AnnouncementsView'), 'TeacherViews renders AnnouncementsView');
+}
+
+// D. Student Interactive Actions
+const studentViewsPath = path.resolve(process.cwd(), 'src/components/roles/student/StudentViews.tsx');
+if (fs.existsSync(studentViewsPath)) {
+  const sCode = fs.readFileSync(studentViewsPath, 'utf8');
+  assert(sCode.includes('printStudentReportCardPDF'), 'StudentViews connects printable VTU report card');
+  assert(sCode.includes('mailto:'), 'StudentViews connects mentor contact with mailto link');
+  assert(sCode.includes('requestClassroomJoin'), 'StudentViews provides classroom join action');
+  assert(sCode.includes('handleDisputeSubmit'), 'StudentViews provides dispute ticket submission');
+  assert(sCode.includes('downloadAssignmentFile'), 'StudentViews connects assignment brief download');
+  assert(sCode.includes('AnnouncementsView'), 'StudentViews renders AnnouncementsView');
+}
+
+// E. Admin Interactive Actions
+const adminViewsPath = path.resolve(process.cwd(), 'src/components/roles/admin/AdminViews.tsx');
+if (fs.existsSync(adminViewsPath)) {
+  const aCode = fs.readFileSync(adminViewsPath, 'utf8');
+  assert(aCode.includes('AdminTeacherManagement'), 'AdminViews integrates AdminTeacherManagement');
+  assert(aCode.includes('AdminStudentManagement'), 'AdminViews integrates AdminStudentManagement');
+  assert(aCode.includes('academio_audit_logs_'), 'AdminViews implements audit logs CSV export');
+  assert(aCode.includes('promoteClassroomStudents'), 'AdminViews implements cohort promotion wizard');
+  assert(aCode.includes('rolloverAcademicYear'), 'AdminViews implements academic year rollover');
+}
+
+// F. Landing Page Functional Navigation Links
+const appPath = path.resolve(process.cwd(), 'src/App.tsx');
+if (fs.existsSync(appPath)) {
+  const appCode = fs.readFileSync(appPath, 'utf8');
+  assert(!appCode.includes('href="#"'), 'App.tsx contains zero broken dead href="#" anchors');
+  assert(appCode.includes('handleFooterLink'), 'App.tsx footer links provide smooth interactive navigation');
+}
+
+// ─── 20. Assignments Permissions & Admin Provisioning Resilience ────────────
+console.log('\n20. Assignments Permissions & Admin Provisioning Resilience Tests:');
+const mig018Path = path.resolve(process.cwd(), 'supabase/migrations/018_fix_provisioning_and_assignments_permissions.sql');
+assert(fs.existsSync(mig018Path), 'Migration 018 file exists on disk');
+if (fs.existsSync(mig018Path)) {
+  const mig018 = fs.readFileSync(mig018Path, 'utf8');
+  assert(mig018.includes('BEGIN;') && mig018.includes('COMMIT;'), 'Migration 018 is wrapped in transaction');
+  assert(mig018.includes('GRANT SELECT, INSERT, UPDATE, DELETE ON public.assignments TO authenticated;'), 'Migration 018 grants DML privileges on assignments to authenticated');
+  assert(mig018.includes('GRANT SELECT, INSERT, UPDATE, DELETE ON public.assignment_submissions TO authenticated;'), 'Migration 018 grants DML privileges on assignment_submissions to authenticated');
+  assert(mig018.includes('GRANT ALL ON public.assignments TO service_role;'), 'Migration 018 grants ALL privileges on assignments to service_role');
+  assert(mig018.includes('GRANT ALL ON public.assignment_submissions TO service_role;'), 'Migration 018 grants ALL privileges on assignment_submissions to service_role');
+  assert(mig018.includes('sync_caller_admin_profile'), 'Migration 018 creates sync_caller_admin_profile RPC');
+  assert(mig018.includes("SET search_path = ''"), 'Migration 018 enforces search_path isolation');
+  assert(mig018.includes('ALTER DEFAULT PRIVILEGES IN SCHEMA public'), 'Migration 018 configures default schema privileges');
+  assert(!mig018.includes('validate_assignment_submission_scope') && !mig018.includes('validate_submission_grading_scope'), 'Migration 018 does not reference nonexistent trigger functions');
+  assert(!mig018.includes("-> 'user_metadata' ->> 'role'"), 'sync_caller_admin_profile never trusts user-editable user_metadata for admin role');
+  assert(!mig018.includes('WHERE id = auth.uid()) IS NULL'), 'Migration 018 preserves strict college tenant isolation without NULL bypass');
+}
+
+// Edge Function resilience checks
+if (fs.existsSync(edgeFnPath)) {
+  const fnCode = fs.readFileSync(edgeFnPath, 'utf8');
+  assert(fnCode.includes('callerCollege'), 'Edge function propagates college tenant to provisioned profiles');
+  assert(fnCode.includes('hasAdminClaim'), 'Edge function supports self-healing bootstrap for admin accounts');
+  assert(!fnCode.includes('user_metadata?.role') && !fnCode.includes('includes("admin")'), 'Edge function strictly trusts server-controlled app_metadata for admin bootstrap');
+  assert(fnCode.includes('maybeSingle()'), 'Edge function queries profiles with maybeSingle to handle empty rows gracefully');
+  assert(fnCode.includes('unassigned'), 'Edge function gracefully normalizes unassigned classroom IDs');
+  assert(fnCode.includes('callerClient.rpc("admin_update_profile"'), 'Edge function updates provisioned profile role via callerClient RPC under authenticated Admin context');
+}
+
+// Frontend & Type checks
+const acadTypesPath = path.resolve(process.cwd(), 'src/types/academic.ts');
+if (fs.existsSync(acadTypesPath)) {
+  const tCode = fs.readFileSync(acadTypesPath, 'utf8');
+  assert(tCode.includes('identifier?: string;'), 'ClassTeacher and SubjectTeacher interfaces support optional identifier');
+}
+
+const adminTeacherMgmtPath = path.resolve(process.cwd(), 'src/components/roles/admin/AdminTeacherManagement.tsx');
+if (fs.existsSync(adminTeacherMgmtPath)) {
+  const atmCode = fs.readFileSync(adminTeacherMgmtPath, 'utf8');
+  assert(atmCode.includes('identifier: trimmedIdentifier') || atmCode.includes('identifier: addForm.identifier'), 'AdminTeacherManagement forwards identifier during teacher creation');
+}
+
+const supabaseApiPath = path.resolve(process.cwd(), 'src/lib/supabase/api.ts');
+if (fs.existsSync(supabaseApiPath)) {
+  const apiCode = fs.readFileSync(supabaseApiPath, 'utf8');
+  assert(apiCode.includes('syncCallerAdminProfile'), 'api.ts exports syncCallerAdminProfile helper');
+  assert(apiCode.includes('sync_caller_admin_profile'), 'adminProvisionUser automatically retries with syncCallerAdminProfile on profile error');
+}
+
+// ─── 21. Invitation & Password Recovery Auth Flow ────────────────────────────
+console.log('\n21. Password Provisioning, First-Login Enforcement & Recovery Auth Flow Tests:');
+if (fs.existsSync(edgeFnPath)) {
+  const fnCode = fs.readFileSync(edgeFnPath, 'utf8');
+  assert(fnCode.includes('adminClient.auth.admin.createUser'), 'Edge function provisions Auth users directly via Admin createUser');
+  assert(!fnCode.includes('inviteUserByEmail'), 'Edge function does not depend on invitation email delivery');
+  assert(fnCode.includes('admin_set_must_change_password'), 'Edge function marks newly provisioned teachers with must_change_password');
+  assert(fnCode.includes('isStrongPassword'), 'Edge function enforces strong temporary password complexity');
+}
+
+const mig019Path = path.resolve(process.cwd(), 'supabase/migrations/019_teacher_must_change_password.sql');
+assert(fs.existsSync(mig019Path), 'Migration 019 file exists on disk');
+if (fs.existsSync(mig019Path)) {
+  const mig019 = fs.readFileSync(mig019Path, 'utf8');
+  assert(mig019.includes('BEGIN;') && mig019.includes('COMMIT;'), 'Migration 019 is wrapped in transaction');
+  assert(mig019.includes('must_change_password boolean NOT NULL DEFAULT false'), 'Migration 019 adds must_change_password column to profiles');
+  assert(mig019.includes('admin_set_must_change_password') && mig019.includes("current_app_role(), '') <> 'admin'"), 'Migration 019 restricts admin_set_must_change_password to admins');
+  assert(mig019.includes('DROP FUNCTION IF EXISTS public.clear_my_must_change_password()') && !mig019.includes('CREATE OR REPLACE FUNCTION public.clear_my_must_change_password'), 'Migration 019 removes client-callable clear_my_must_change_password RPC');
+  assert(mig019.includes('handle_auth_password_changed') && mig019.includes('AFTER UPDATE OF encrypted_password ON auth.users'), 'Migration 019 clears must_change_password via auth.users encrypted_password trigger');
+  assert(mig019.includes('WHERE id = NEW.id') && mig019.includes('REVOKE ALL ON FUNCTION public.handle_auth_password_changed() FROM PUBLIC, anon, authenticated'), 'Migration 019 scopes trigger to NEW.id and revokes direct execution');
+  assert(mig019.includes('AND p.must_change_password = false'), 'Migration 019 enforces must_change_password = false in RLS helper functions');
+  assert(mig019.includes("SET search_path = ''") && mig019.includes('REVOKE ALL ON FUNCTION'), 'Migration 019 enforces search_path isolation and revokes PUBLIC execution');
+}
+
+const authHelperPath = path.resolve(process.cwd(), 'src/lib/supabase/auth.ts');
+if (fs.existsSync(authHelperPath)) {
+  const authCode = fs.readFileSync(authHelperPath, 'utf8');
+  assert(authCode.includes('validateStrongPassword'), 'auth.ts exports validateStrongPassword helper');
+  assert(!authCode.includes('clear_my_must_change_password'), 'auth.ts never calls a client-side flag-clearing RPC');
+  assert(authCode.includes('fetchProfile(data.user.id)'), 'auth.ts refreshes profile after updateUser succeeds');
+  assert(authCode.includes('verifyAuthTokenHash'), 'auth.ts exports verifyAuthTokenHash for recovery token_hash callbacks');
+  assert(authCode.includes('supabase.auth.updateUser'), 'auth.ts updates password via supabase.auth.updateUser');
+  assert(authCode.includes('session_missing'), 'auth.ts handles missing or expired session cleanly in updatePassword');
+}
+
+const authContextFilePath = path.resolve(process.cwd(), 'src/context/AppContext.tsx');
+if (fs.existsSync(authContextFilePath)) {
+  const ctxCode = fs.readFileSync(authContextFilePath, 'utf8');
+  assert(ctxCode.includes('mustChangePassword'), 'AppContext exposes mustChangePassword state');
+  assert(ctxCode.includes("callbackType === 'recovery'"), 'AppContext handles Supabase password recovery callbacks (type=recovery)');
+  assert(ctxCode.includes('verifyAuthTokenHash'), 'AppContext verifies token_hash callbacks');
+  assert(ctxCode.includes('authCallbackError'), 'AppContext surfaces expired/invalid link errors to login UI');
+}
+
+{
+const appFile = path.resolve(process.cwd(), 'src/App.tsx');
+if (fs.existsSync(appFile)) {
+  const appSrc = fs.readFileSync(appFile, 'utf8');
+  assert(appSrc.includes('!(isSupabaseConfigured && (isPasswordRecovery || mustChangePassword))'), 'App.tsx strictly blocks Dashboard access while mustChangePassword or recovery is active');
+}
+}
+
+{
+const animatedLoginPageFile = path.resolve(process.cwd(), 'src/components/ui/animated-characters-login-page.tsx');
+if (fs.existsSync(animatedLoginPageFile)) {
+  const loginCode = fs.readFileSync(animatedLoginPageFile, 'utf8');
+  assert(loginCode.includes('First-Login Password Change'), 'Login page renders mandatory first-login password change heading');
+  assert(loginCode.includes('Set New Password'), 'Login page renders dedicated password recovery heading');
+  assert(loginCode.includes('Request a New Password Reset Link'), 'Login page offers recovery link request when callback link is expired/invalid');
+}
+}
+
+{
+const adminTeacherMgmtFile = path.resolve(process.cwd(), 'src/components/roles/admin/AdminTeacherManagement.tsx');
+if (fs.existsSync(adminTeacherMgmtFile)) {
+  const atmSrc = fs.readFileSync(adminTeacherMgmtFile, 'utf8');
+  assert(atmSrc.includes('Auto-Generated Temporary Password') && atmSrc.includes('password: addForm.password'), 'AdminTeacherManagement includes Auto-Generated Temporary Password field');
+  assert(atmSrc.includes('validateStrongPassword'), 'AdminTeacherManagement enforces strong password validation');
+}
+const adminViewsFile = path.resolve(process.cwd(), 'src/components/roles/admin/AdminViews.tsx');
+if (fs.existsSync(adminViewsFile)) {
+  const avSrc = fs.readFileSync(adminViewsFile, 'utf8');
+  assert(avSrc.includes('<TemporaryPasswordFields') && avSrc.includes('newCTForm.password') && avSrc.includes('newUserForm.password'), 'AdminViews Create Class Teacher and Create User modals include TemporaryPasswordFields');
+  assert(avSrc.includes('validateStrongPassword(newCTForm.password)') && avSrc.includes('validateStrongPassword(newUserForm.password)'), 'AdminViews enforces strong password validation before submission');
+}
+const ctxSrc = fs.existsSync(authContextFilePath) ? fs.readFileSync(authContextFilePath, 'utf8') : '';
+assert(ctxSrc.includes('password: data.password || null') && ctxSrc.includes('password: user.password || null'), 'AppContext forwards temporary password to adminProvisionUser in all admin creation flows');
+}
+
+{
+const ctFile = path.resolve(process.cwd(), 'src/components/roles/classteacher/ClassTeacherViews.tsx');
+const stFile = path.resolve(process.cwd(), 'src/components/roles/teacher/TeacherViews.tsx');
+if (fs.existsSync(ctFile) && fs.existsSync(stFile)) {
+  assert(fs.readFileSync(ctFile, 'utf8').includes('<ChangePasswordCard />'), 'ClassTeacherViews includes ChangePasswordCard in Settings');
+  assert(fs.readFileSync(stFile, 'utf8').includes('<ChangePasswordCard />'), 'TeacherViews includes ChangePasswordCard in Settings');
+}
+}
+
+// ─── 22. Hierarchical Role System & Classroom Scoping ─────────────────────────
+console.log('\n22. Hierarchical Role System & Classroom Scoping Tests:');
+const mig020Path = path.resolve(process.cwd(), 'supabase/migrations/020_hierarchical_roles_and_classroom_scoping.sql');
+assert(fs.existsSync(mig020Path), 'Migration 020 file exists on disk');
+if (fs.existsSync(mig020Path)) {
+  const m20 = fs.readFileSync(mig020Path, 'utf8');
+  assert(m20.includes('BEGIN;') && m20.includes('COMMIT;'), 'Migration 020 is wrapped in transaction');
+  assert(m20.includes("WHERE college_id = 'col-1'"), 'Migration 020 backfills legacy col-1 classrooms and subjects');
+  assert(m20.includes('enrollments_subject_teacher_manage'), 'Migration 020 grants Subject Teachers scoped student_enrollments RLS');
+  assert(m20.includes('list_college_students_for_enrollment') && m20.includes('enroll_student_in_classroom'), 'Migration 020 defines college-scoped existing student enrollment RPCs');
+  assert(m20.includes('is_authorized_for_college(v_class_college)'), 'Migration 020 enforces strict college tenant isolation in enrollment RPCs');
+}
+
+if (fs.existsSync(edgeFnPath)) {
+  const fnCode = fs.readFileSync(edgeFnPath, 'utf8');
+  assert(fnCode.includes('HIERARCHY_ALLOWED_TARGETS'), 'Edge function enforces strict hierarchical role provisioning matrix');
+  assert(fnCode.includes("class_teacher: [\"subject_teacher\", \"student\"]") && fnCode.includes("subject_teacher: [\"student\"]"), 'Edge function restricts Class Teacher and Subject Teacher target roles');
+  assert(fnCode.includes('.from("student_enrollments")'), 'Edge function auto-enrolls provisioned students in authorized classroom');
+}
+
+{
+const ctSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/roles/classteacher/ClassTeacherViews.tsx'), 'utf8');
+const stSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/roles/teacher/TeacherViews.tsx'), 'utf8');
+assert(ctSrc.includes('<EnrollExistingStudentPanel') && stSrc.includes('<EnrollExistingStudentPanel'), 'ClassTeacherViews and TeacherViews support enrolling existing self-registered students');
+}
+
+// ─── 23. Timetables & Subject Assessment Configs RLS Hardening (Migration 039) ─
+console.log('\n23. Timetables & Subject Assessment Configs RLS Hardening Tests:');
+const mig039Path = path.resolve(process.cwd(), 'supabase/migrations/039_harden_timetables_and_assessment_configs_rls.sql');
+assert(fs.existsSync(mig039Path), 'Migration 039 file exists on disk');
+if (fs.existsSync(mig039Path)) {
+  const m39 = fs.readFileSync(mig039Path, 'utf8');
+  assert(m39.includes('BEGIN;') && m39.includes('COMMIT;'), 'Migration 039 is wrapped in transaction');
+  assert(!m39.includes('DISABLE ROW LEVEL SECURITY'), 'Migration 039 never disables RLS');
+  assert(m39.includes('DROP POLICY IF EXISTS "timetables_admin_and_coordinator_modify" ON public.timetables;'), 'Migration 039 drops overly broad timetables FOR ALL policy');
+  assert(m39.includes('CREATE POLICY "timetables_insert_policy"') && m39.includes('CREATE POLICY "timetables_update_policy"') && m39.includes('CREATE POLICY "timetables_delete_policy"'), 'Migration 039 defines explicit INSERT/UPDATE/DELETE policies on timetables');
+  assert(m39.includes('CREATE POLICY "sac_scoped_select"') && m39.includes('CREATE POLICY "sac_coordinator_insert"') && m39.includes('CREATE POLICY "sac_coordinator_update"') && m39.includes('CREATE POLICY "sac_coordinator_delete"'), 'Migration 039 updates all SELECT/INSERT/UPDATE/DELETE policies on subject_assessment_configs');
+  const collegeCheckMatches = m39.match(/public\.is_authorized_for_college\(c\.college_id\)/g) || [];
+  assert(collegeCheckMatches.length >= 8, 'Migration 039 enforces is_authorized_for_college(c.college_id) across all timetable write and assessment config policies');
+  assert(m39.includes('public.is_subject_teacher_of(classroom_id, subject_id)') && m39.includes('public.is_student_enrolled(classroom_id, (SELECT auth.uid()))'), 'Migration 039 preserves Subject Teacher and Student SELECT access on subject_assessment_configs');
+}
+
+// ─── 24. Class Teacher Scoped Faculty Management (Migration 040) ──────────────
+console.log('\n24. Class Teacher Scoped Faculty Management Tests:');
+const mig040Path = path.resolve(process.cwd(), 'supabase/migrations/040_class_teacher_faculty_management.sql');
+assert(fs.existsSync(mig040Path), 'Migration 040 file exists on disk');
+if (fs.existsSync(mig040Path)) {
+  const m40 = fs.readFileSync(mig040Path, 'utf8');
+  assert(m40.includes('BEGIN;') && m40.includes('COMMIT;'), 'Migration 040 is wrapped in transaction');
+  assert(m40.includes('CREATE OR REPLACE FUNCTION public.can_view_profile(p_profile_id uuid)'), 'Migration 040 updates can_view_profile for inactive subject_teacher visibility');
+  assert(m40.includes('CREATE OR REPLACE FUNCTION public.coordinator_update_faculty_profile('), 'Migration 040 defines coordinator_update_faculty_profile RPC');
+  assert(m40.includes('CREATE OR REPLACE FUNCTION public.coordinator_toggle_faculty_status('), 'Migration 040 defines coordinator_toggle_faculty_status RPC');
+  assert(m40.includes("v_target.role <> 'subject_teacher'") && m40.includes("v_caller.college <> v_target.college"), 'Migration 040 restricts Class Teachers to same-college subject_teacher accounts');
+  assert(m40.includes("SET search_path = ''") && m40.includes('REVOKE ALL ON FUNCTION'), 'Migration 040 enforces search_path isolation and revokes PUBLIC execution');
+}
+
+// ─── 25. Summary & Result Reporting ───────────────────────────────────────────
 console.log('\n------------------------------------------------------');
 console.log(` Test Results: ${passed} passed, ${failed} failed`);
 console.log('------------------------------------------------------\n');

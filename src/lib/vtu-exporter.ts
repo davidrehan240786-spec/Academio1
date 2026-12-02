@@ -247,3 +247,126 @@ export function printVTUFormAPDF(data: VTUFormAData): void {
   `);
   printWindow.document.close();
 }
+
+/**
+ * Print individual Student Term Academic Report Card (VTU Format)
+ */
+export function printStudentReportCardPDF(studentData: {
+  studentName: string;
+  usn: string;
+  collegeName: string;
+  department: string;
+  semester: number | string;
+  section: string;
+  academicYear: string;
+  overallAttendance: number;
+  totalAttended: number;
+  totalHeld: number;
+  avgIA: number;
+  subjects: {
+    code: string;
+    name: string;
+    attendancePercent: number;
+    classesAttended: number;
+    classesHeld: number;
+    ia1Marks?: number | string;
+    ia2Marks?: number | string;
+    assignmentMarks?: number | string;
+    totalMarks?: number | string;
+    maxMarks?: number | string;
+  }[];
+}): void {
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) {
+    alert('Please allow popups to print your Student Academic Report Card.');
+    return;
+  }
+
+  const subjectRows = studentData.subjects
+    .map((s, idx) => `
+      <tr>
+        <td style="border: 1px solid #ddd; padding: 6px; text-align: center;">${idx + 1}</td>
+        <td style="border: 1px solid #ddd; padding: 6px; font-family: monospace; font-weight: bold;">${s.code}</td>
+        <td style="border: 1px solid #ddd; padding: 6px; font-weight: 600;">${s.name}</td>
+        <td style="border: 1px solid #ddd; padding: 6px; text-align: center; ${s.attendancePercent < 75 ? 'color: #dc2626; font-weight: bold;' : ''}">
+          ${s.classesAttended}/${s.classesHeld} (${s.attendancePercent}%)
+        </td>
+        <td style="border: 1px solid #ddd; padding: 6px; text-align: center;">${s.ia1Marks ?? '—'}</td>
+        <td style="border: 1px solid #ddd; padding: 6px; text-align: center;">${s.ia2Marks ?? '—'}</td>
+        <td style="border: 1px solid #ddd; padding: 6px; text-align: center; font-weight: bold;">
+          ${s.totalMarks ?? '—'} ${s.maxMarks ? `<span style="font-size: 8px; color: #666;">/${s.maxMarks}</span>` : ''}
+        </td>
+        <td style="border: 1px solid #ddd; padding: 6px; text-align: center; font-weight: bold; color: ${s.attendancePercent >= 75 ? '#15803d' : '#dc2626'};">
+          ${s.attendancePercent >= 75 ? 'ELIGIBLE' : 'DEBARRED'}
+        </td>
+      </tr>
+    `)
+    .join('');
+
+  printWindow.document.write(`
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <title>Student Academic Report Card - ${studentData.usn}</title>
+        <style>
+          @page { size: A4 portrait; margin: 15mm; }
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #111; margin: 0; padding: 10px; font-size: 11px; }
+          .header { text-align: center; border-bottom: 2px solid #111; padding-bottom: 8px; margin-bottom: 15px; }
+          .header h1 { font-size: 16px; margin: 0 0 4px 0; font-weight: 800; text-transform: uppercase; }
+          .header h2 { font-size: 12px; margin: 0 0 4px 0; font-weight: 700; color: #333; }
+          .header h3 { font-size: 11px; margin: 0; font-weight: 600; color: #555; }
+          .student-card { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; margin-bottom: 15px; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
+          th { background: #f1f5f9; border: 1px solid #333; padding: 6px; font-size: 10px; text-transform: uppercase; }
+          .summary-card { display: flex; justify-content: space-between; border: 1px solid #333; padding: 10px; background: #fafafa; font-size: 11px; font-weight: bold; margin-bottom: 30px; }
+          .sig-row { display: flex; justify-content: space-between; margin-top: 40px; font-size: 10px; font-weight: 600; }
+        </style>
+      </head>
+      <body onload="window.print()">
+        <div class="header">
+          <h1>${studentData.collegeName}</h1>
+          <h2>DEPARTMENT OF ${studentData.department.toUpperCase()}</h2>
+          <h3>OFFICIAL SEMESTER GRADE & ATTENDANCE REPORT CARD</h3>
+        </div>
+
+        <div class="student-card">
+          <div><strong>Student Name:</strong> ${studentData.studentName}</div>
+          <div><strong>University Seat No (USN):</strong> ${studentData.usn}</div>
+          <div><strong>Semester & Section:</strong> Semester ${studentData.semester} - Section ${studentData.section}</div>
+          <div><strong>Academic Session:</strong> ${studentData.academicYear}</div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 30px;">#</th>
+              <th style="width: 75px;">Subject Code</th>
+              <th style="text-align: left;">Course Title</th>
+              <th style="width: 100px;">Attendance</th>
+              <th style="width: 60px;">IA-1</th>
+              <th style="width: 60px;">IA-2</th>
+              <th style="width: 70px;">Total Score</th>
+              <th style="width: 80px;">Exam Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${subjectRows}
+          </tbody>
+        </table>
+
+        <div class="summary-card">
+          <div>Aggregate Attendance: <span style="color: ${studentData.overallAttendance >= 75 ? '#15803d' : '#dc2626'};">${studentData.overallAttendance}% (${studentData.totalAttended}/${studentData.totalHeld})</span></div>
+          <div>Continuous Assessment Average: <span>${studentData.avgIA}%</span></div>
+          <div>Examination Eligibility: <span style="color: ${studentData.overallAttendance >= 75 ? '#15803d' : '#dc2626'};">${studentData.overallAttendance >= 75 ? 'ELIGIBLE' : 'CONDITIONAL / SHORTAGE'}</span></div>
+        </div>
+
+        <div class="sig-row">
+          <div>Student Signature: _______________</div>
+          <div>Faculty Mentor: _______________</div>
+          <div>Head of Department: _______________</div>
+        </div>
+      </body>
+    </html>
+  `);
+  printWindow.document.close();
+}

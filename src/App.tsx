@@ -608,21 +608,52 @@ const FinalCTA = ({ onEnterApp }: { onEnterApp: () => void }) => (
   />
 );
 
-const Footer = () => (
-  <footer className="py-4 sm:py-12 border-t border-gray-100 bg-white">
-    <div className="max-w-[1200px] mx-auto px-3.5 sm:px-6 flex flex-col md:flex-row justify-between items-center gap-2.5 sm:gap-6 text-center md:text-left">
-      <div className="flex items-center gap-2 text-xs sm:text-sm font-bold uppercase tracking-tighter">
-        <GraduationCap size={15} /> Academio
+const Footer = () => {
+  const handleFooterLink = (e: React.MouseEvent<HTMLAnchorElement>, label: string) => {
+    e.preventDefault();
+    let targetId = '';
+    if (label === 'Overview') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    } else if (label === 'Features') {
+      targetId = 'features';
+    } else if (label === 'Roles') {
+      targetId = 'testimonials';
+    } else if (label === 'Guidelines') {
+      targetId = 'faq';
+    }
+    if (targetId) {
+      const el = document.getElementById(targetId);
+      if (el) {
+        const offset = el.getBoundingClientRect().top + window.scrollY - 80;
+        window.scrollTo({ top: offset, behavior: 'smooth' });
+      }
+    }
+  };
+
+  return (
+    <footer className="py-4 sm:py-12 border-t border-gray-100 bg-white">
+      <div className="max-w-[1200px] mx-auto px-3.5 sm:px-6 flex flex-col md:flex-row justify-between items-center gap-2.5 sm:gap-6 text-center md:text-left">
+        <div className="flex items-center gap-2 text-xs sm:text-sm font-bold uppercase tracking-tighter">
+          <GraduationCap size={15} /> Academio
+        </div>
+        <p className="text-[10px] sm:text-xs text-gray-400 font-medium tracking-tight">© 2026 Academio — Jain College of Engineering and Technology, Hubli (JCET). VTU BE CSE Academic Hub.</p>
+        <div className="flex flex-wrap justify-center gap-2.5 sm:gap-6">
+          {['Overview', 'Features', 'Roles', 'Guidelines'].map(l => (
+            <a
+              key={l}
+              href={`#${l.toLowerCase()}`}
+              onClick={(e) => handleFooterLink(e, l)}
+              className="text-[8.5px] sm:text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-black transition-colors min-h-[26px] sm:min-h-[32px] flex items-center px-1 cursor-pointer"
+            >
+              {l}
+            </a>
+          ))}
+        </div>
       </div>
-      <p className="text-[10px] sm:text-xs text-gray-400 font-medium tracking-tight">© 2026 Academio — Your Academic Hub. VTU BE CSE Mini Project.</p>
-      <div className="flex flex-wrap justify-center gap-2.5 sm:gap-6">
-        {['Overview', 'Features', 'Roles', 'Guidelines'].map(l => (
-          <a key={l} href="#" className="text-[8.5px] sm:text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-black transition-colors min-h-[26px] sm:min-h-[32px] flex items-center px-1">{l}</a>
-        ))}
-      </div>
-    </div>
-  </footer>
-);
+    </footer>
+  );
+};
 
 const LandingPage = ({ onEnterApp }: { onEnterApp: () => void }) => (
   <div className="min-h-screen bg-white w-full overflow-x-hidden">
@@ -649,7 +680,7 @@ const LandingPage = ({ onEnterApp }: { onEnterApp: () => void }) => (
 // --- Main App ---
 
 function AppContent() {
-  const { currentUser, logout, isSupabaseConfigured, isAuthLoading, profileError, refreshCurrentUserProfile, isPasswordRecovery } = useApp();
+  const { currentUser, logout, isSupabaseConfigured, isAuthLoading, profileError, refreshCurrentUserProfile, isPasswordRecovery, mustChangePassword } = useApp();
   const [view, setView] = useState<'landing' | 'login' | 'dashboard'>(
     isSupabaseConfigured ? (currentUser ? 'dashboard' : 'login') : 'login'
   );
@@ -670,7 +701,7 @@ function AppContent() {
   // Keep routing strictly in sync with Supabase auth state
   useEffect(() => {
     if (isSupabaseConfigured) {
-      if (isPasswordRecovery) {
+      if (isPasswordRecovery || mustChangePassword) {
         setView('login');
       } else if (currentUser) {
         setView('dashboard');
@@ -678,7 +709,7 @@ function AppContent() {
         setView('login');
       }
     }
-  }, [currentUser, isSupabaseConfigured, isAuthLoading, isPasswordRecovery]);
+  }, [currentUser, isSupabaseConfigured, isAuthLoading, isPasswordRecovery, mustChangePassword]);
 
   const handleLogout = async () => {
     await logout();
@@ -736,6 +767,7 @@ function AppContent() {
   const accountStatus = currentUser?.profile?.status;
   const isSuspendedOrInactive =
     !isPasswordRecovery &&
+    !mustChangePassword &&
     isSupabaseConfigured &&
     currentUser?.profile &&
     (accountStatus === 'suspended' || accountStatus === 'inactive');
@@ -797,10 +829,13 @@ function AppContent() {
     );
   }
 
+  const forcePasswordScreen = isSupabaseConfigured && (isPasswordRecovery || mustChangePassword);
+  const effectiveView: 'landing' | 'login' | 'dashboard' = forcePasswordScreen ? 'login' : view;
+
   return (
     <>
       <AnimatePresence mode="wait">
-        {view === 'landing' && (
+        {effectiveView === 'landing' && (
           <motion.div
             key="landing"
             initial={{ opacity: 0 }}
@@ -811,7 +846,7 @@ function AppContent() {
             <LandingPage onEnterApp={() => setView(isLoggedIn ? 'dashboard' : 'login')} />
           </motion.div>
         )}
-        {view === 'login' && (
+        {effectiveView === 'login' && (
           <motion.div
             key="login"
             initial={{ opacity: 0, scale: 1.1 }}
@@ -823,14 +858,16 @@ function AppContent() {
               onLoginSuccess={() => {
                 if (!isSupabaseConfigured) {
                   setIsDemoLoggedIn(true);
+                  setView('dashboard');
+                } else if (!mustChangePassword && !isPasswordRecovery) {
+                  setView('dashboard');
                 }
-                setView('dashboard');
               }} 
               onBack={() => setView('landing')} 
             />
           </motion.div>
         )}
-        {view === 'dashboard' && (
+        {effectiveView === 'dashboard' && !(isSupabaseConfigured && (isPasswordRecovery || mustChangePassword)) && (
           <motion.div
             key="dashboard"
             initial={{ opacity: 0, scale: 0.95 }}

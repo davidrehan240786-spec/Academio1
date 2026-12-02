@@ -24,9 +24,26 @@ import {
   ChevronRight,
   TrendingDown,
   TrendingUp,
-  BookOpen
+  BookOpen,
+  Upload,
+  FileText,
+  Download,
+  ShieldCheck,
+  UserCheck,
+  ShieldAlert,
+  Copy,
+  Lock
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
+import { FilterToolbar } from '../../ui/FilterToolbar';
+import { UserAvatar } from '../../ui/UserAvatar';
+import { DepartmentSelectField } from '../../common/DepartmentSelectField';
+import {
+  filterClassroomsByBranchAndSemester,
+  getDepartmentFilterOptions,
+  isValidUsn,
+} from '../../../constants/departments';
+import { generateStrongTempPassword, validateStrongPassword } from '../../../lib/supabase/auth';
 import { isSupabaseConfigured } from '../../../lib/supabase/client';
 import { Student } from '../../../types/academic';
 
@@ -44,7 +61,10 @@ export const AdminStudentManagement: React.FC = () => {
     showToast,
     addAuditLog,
     refreshData,
-    isLoadingData
+    isLoadingData,
+    bulkImportStudents,
+    transferStudentClassroom,
+    updateStudentGuardian,
   } = useApp();
 
   // Search and filter states
@@ -54,6 +74,7 @@ export const AdminStudentManagement: React.FC = () => {
   const [classFilter, setClassFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [attendanceFilter, setAttendanceFilter] = useState('all'); // all | safe | warning
+  const [sortBy, setSortBy] = useState<'name_asc' | 'name_desc' | 'usn_asc' | 'attendance_desc' | 'attendance_asc' | 'ia_desc'>('name_asc');
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -67,20 +88,37 @@ export const AdminStudentManagement: React.FC = () => {
   const [isActionLoading, setIsActionLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
+  // Bulk Import State
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+  const [bulkImportText, setBulkImportText] = useState('');
+  const [bulkParsedRows, setBulkParsedRows] = useState<any[]>([]);
+  const [bulkImportErrors, setBulkImportErrors] = useState<string[]>([]);
+  const [isBulkImporting, setIsBulkImporting] = useState(false);
+
   // Add Student Form
+  const [copiedTempPassword, setCopiedTempPassword] = useState(false);
   const [addForm, setAddForm] = useState({
     name: '',
     usn: '',
     email: '',
-    phone: '',
-    branch: 'CSE',
-    semester: 1,
+    branch:
+      classes[0]?.department && classes[0].department !== 'Department Unassigned'
+        ? classes[0].department
+        : 'Computer Science & Engineering (CSE)',
+    semester: classes[0]?.semester || 1,
     classId: classes[0]?.id || '',
-    mentorName: '',
-    overallAttendance: 0,
-    avgIA: 0,
-    status: 'active' as 'active' | 'inactive'
+    password: '',
   });
+
+  const filteredAddClassrooms = useMemo(
+    () => filterClassroomsByBranchAndSemester(classes, addForm.branch, addForm.semester),
+    [classes, addForm.branch, addForm.semester]
+  );
+
+  const selectedAddClass = useMemo(
+    () => filteredAddClassrooms.find((c) => c.id === addForm.classId) || null,
+    [filteredAddClassrooms, addForm.classId]
+  );
 
   // Edit Student Form
   const [editForm, setEditForm] = useState({
@@ -94,11 +132,24 @@ export const AdminStudentManagement: React.FC = () => {
     mentorName: '',
     overallAttendance: 0,
     avgIA: 0,
-    status: 'active' as 'active' | 'inactive'
+    status: 'active' as 'active' | 'inactive',
+    guardianName: '',
+    guardianPhone: '',
+    guardianEmail: '',
+    guardianRelation: 'Father',
+    preferredContactMethod: 'in_app' as 'in_app' | 'email' | 'sms' | 'whatsapp',
+    guardianAlertThreshold: 75
   });
 
   // Assign Class Form
+  const [assignBranch, setAssignBranch] = useState('Computer Science & Engineering (CSE)');
+  const [assignSemester, setAssignSemester] = useState(1);
   const [targetClassId, setTargetClassId] = useState('');
+
+  const filteredAssignClassrooms = useMemo(
+    () => filterClassroomsByBranchAndSemester(classes, assignBranch, assignSemester),
+    [classes, assignBranch, assignSemester]
+  );
 
   // Available semesters derived from real data
   const availableSemesters = useMemo(() => {
@@ -114,18 +165,17 @@ export const AdminStudentManagement: React.FC = () => {
 
   // Available branches / departments derived from real data
   const availableBranches = useMemo(() => {
-    const branches = new Set<string>();
+    const branches = new Set<string>(
+      getDepartmentFilterOptions([
+        ...classes.map((c) => c.department),
+        ...students.map((s) => s.branch),
+      ])
+    );
     departments.forEach((d) => {
       if (d.code) branches.add(d.code);
       if (d.name) branches.add(d.name);
     });
-    classes.forEach((c) => {
-      if (c.department) branches.add(c.department);
-    });
-    students.forEach((s) => {
-      if (s.branch) branches.add(s.branch);
-    });
-    return Array.from(branches).filter(Boolean).sort();
+    return Array.from(branches).filter(Boolean);
   }, [departments, classes, students]);
 
   const minAttendanceThreshold = academicConfig?.minAttendancePercent ?? 75;
@@ -175,8 +225,15 @@ export const AdminStudentManagement: React.FC = () => {
       }
 
       return true;
+    }).sort((a, b) => {
+      if (sortBy === 'name_desc') return b.name.localeCompare(a.name);
+      if (sortBy === 'usn_asc') return a.usn.localeCompare(b.usn);
+      if (sortBy === 'attendance_desc') return b.overallAttendance - a.overallAttendance;
+      if (sortBy === 'attendance_asc') return a.overallAttendance - b.overallAttendance;
+      if (sortBy === 'ia_desc') return b.avgIA - a.avgIA;
+      return a.name.localeCompare(b.name);
     });
-  }, [students, semesterFilter, branchFilter, classFilter, statusFilter, attendanceFilter, searchQuery, minAttendanceThreshold]);
+  }, [students, semesterFilter, branchFilter, classFilter, statusFilter, attendanceFilter, searchQuery, minAttendanceThreshold, sortBy]);
 
   // Stat metrics
   const totalStudentsCount = students.length;
@@ -191,64 +248,95 @@ export const AdminStudentManagement: React.FC = () => {
 
   // Handlers
   const handleOpenAddModal = () => {
+    const defaultClass = classes[0];
+    const defaultBranch =
+      defaultClass?.department && defaultClass.department !== 'Department Unassigned'
+        ? defaultClass.department
+        : 'Computer Science & Engineering (CSE)';
+    const defaultSemester = defaultClass?.semester || 1;
+    const matchingClasses = filterClassroomsByBranchAndSemester(classes, defaultBranch, defaultSemester);
+    setCopiedTempPassword(false);
     setAddForm({
       name: '',
       usn: '',
       email: '',
-      phone: '',
-      branch: 'CSE',
-      semester: 1,
-      classId: classes[0]?.id || '',
-      mentorName: '',
-      overallAttendance: 0,
-      avgIA: 0,
-      status: 'active'
+      branch: defaultBranch,
+      semester: defaultSemester,
+      classId: matchingClasses[0]?.id || '',
+      password: generateStrongTempPassword(),
     });
     setIsAddModalOpen(true);
   };
 
   const handleCreateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!addForm.name || !addForm.usn) {
+    const trimmedName = addForm.name.trim();
+    const trimmedUsn = addForm.usn.trim().toUpperCase();
+    const trimmedEmail = addForm.email.trim();
+    const trimmedBranch = addForm.branch.trim();
+
+    if (!trimmedName || !trimmedUsn || !trimmedEmail || !trimmedBranch) {
       showToast('Please fill all required student details', 'error');
       return;
     }
 
-    const exists = students.some(
-      (s) => s.usn.toLowerCase() === addForm.usn.toLowerCase() ||
-             (addForm.email && s.email && s.email.toLowerCase() === addForm.email.toLowerCase())
-    );
-    if (exists) {
-      showToast(`Student with USN "${addForm.usn}" or email already exists`, 'error');
+    if (!isValidUsn(trimmedUsn)) {
+      showToast('USN must be 3–25 uppercase alphanumeric characters (no spaces or symbols)', 'error');
       return;
     }
 
-    const selectedCls = classes.find((c) => c.id === addForm.classId) || classes[0];
+    if (!selectedAddClass) {
+      showToast('Please select a valid active classroom for the chosen Branch and Semester', 'error');
+      return;
+    }
+
+    const pwErr = validateStrongPassword(addForm.password);
+    if (pwErr) {
+      showToast(pwErr, 'error');
+      return;
+    }
+
+    const exists = students.some(
+      (s) => s.usn.toLowerCase() === trimmedUsn.toLowerCase() ||
+             (trimmedEmail && s.email && s.email.toLowerCase() === trimmedEmail.toLowerCase())
+    );
+    if (exists) {
+      showToast(`Student with USN "${trimmedUsn}" or email already exists`, 'error');
+      return;
+    }
+
+    const derivedMentor =
+      selectedAddClass.classTeacherName && selectedAddClass.classTeacherName !== 'Unassigned'
+        ? selectedAddClass.classTeacherName
+        : '';
 
     setIsActionLoading(true);
     try {
-      await addStudent({
-        usn: addForm.usn.toUpperCase(),
-        name: addForm.name,
-        email: addForm.email,
-        phone: addForm.phone,
-        collegeId: 'col-1',
-        collegeName: 'RV College of Engineering',
-        classId: selectedCls ? selectedCls.id : '',
-        className: selectedCls ? selectedCls.name : 'Unassigned',
-        semester: Number(addForm.semester) || 1,
-        branch: addForm.branch,
+      const ok = await addStudent({
+        usn: trimmedUsn,
+        name: trimmedName,
+        email: trimmedEmail,
+        phone: '',
+        collegeId: selectedAddClass.collegeId || 'col-1',
+        collegeName: selectedAddClass.collegeName || 'Jain College of Engineering and Technology, Hubli',
+        classId: selectedAddClass.id,
+        className: selectedAddClass.name,
+        semester: Number(selectedAddClass.semester) || Number(addForm.semester) || 1,
+        branch: trimmedBranch,
         overallAttendance: 0,
         totalClassesAttended: 0,
         totalClassesHeld: 0,
         avgIA: 0,
         alertsCount: 0,
-        status: addForm.status,
-        mentorName: addForm.mentorName,
-        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80'
+        status: 'active',
+        mentorName: derivedMentor,
+        password: addForm.password,
       });
 
-      setIsAddModalOpen(false);
+      if (ok !== false) {
+        setIsAddModalOpen(false);
+        setCopiedTempPassword(false);
+      }
     } catch (err) {
       showToast('Failed to add student account', 'error');
     } finally {
@@ -269,7 +357,13 @@ export const AdminStudentManagement: React.FC = () => {
       mentorName: student.mentorName || '',
       overallAttendance: student.overallAttendance,
       avgIA: student.avgIA,
-      status: student.status
+      status: student.status,
+      guardianName: student.guardianName || '',
+      guardianPhone: student.guardianPhone || '',
+      guardianEmail: student.guardianEmail || '',
+      guardianRelation: student.guardianRelation || 'Father',
+      preferredContactMethod: student.preferredContactMethod || 'in_app',
+      guardianAlertThreshold: student.guardianAlertThreshold ?? 75
     });
   };
 
@@ -294,8 +388,25 @@ export const AdminStudentManagement: React.FC = () => {
         mentorName: editForm.mentorName,
         overallAttendance: Number(editForm.overallAttendance),
         avgIA: Number(editForm.avgIA),
-        status: editForm.status
+        status: editForm.status,
+        guardianName: editForm.guardianName,
+        guardianPhone: editForm.guardianPhone,
+        guardianEmail: editForm.guardianEmail,
+        guardianRelation: editForm.guardianRelation,
+        preferredContactMethod: editForm.preferredContactMethod,
+        guardianAlertThreshold: editForm.guardianAlertThreshold
       });
+
+      if (updateStudentGuardian) {
+        await updateStudentGuardian(editingStudent.id, {
+          guardianName: editForm.guardianName,
+          guardianPhone: editForm.guardianPhone,
+          guardianEmail: editForm.guardianEmail,
+          guardianRelation: editForm.guardianRelation,
+          preferredContactMethod: editForm.preferredContactMethod,
+          guardianAlertThreshold: editForm.guardianAlertThreshold
+        });
+      }
 
       setEditingStudent(null);
     } catch (err) {
@@ -305,9 +416,82 @@ export const AdminStudentManagement: React.FC = () => {
     }
   };
 
+  const handleParseBulkCSV = (text: string) => {
+    setBulkImportText(text);
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) {
+      setBulkParsedRows([]);
+      setBulkImportErrors([]);
+      return;
+    }
+
+    const rows: any[] = [];
+    const errors: string[] = [];
+    const startIndex = lines[0].toLowerCase().includes('usn') ? 1 : 0;
+
+    for (let i = startIndex; i < lines.length; i++) {
+      const parts = lines[i].split(',').map((p) => p.trim().replace(/^["']|["']$/g, ''));
+      if (parts.length < 2) continue;
+
+      const [usn, name, email, department, semester, section, phone, guardianName, guardianPhone] = parts;
+      const isValidUsn = Boolean(usn && usn.length >= 3);
+      const isValidName = Boolean(name && name.length >= 2);
+
+      if (!isValidUsn || !isValidName) {
+        errors.push(`Row ${i + 1}: Invalid USN or Name (${lines[i]})`);
+      }
+
+      rows.push({
+        usn: usn ? usn.toUpperCase() : '',
+        name: name || '',
+        email: email || '',
+        department: department || 'CSE',
+        semester: semester ? Number(semester) : 1,
+        section: section || 'A',
+        phone: phone || '',
+        guardianName: guardianName || '',
+        guardianPhone: guardianPhone || '',
+        isValid: Boolean(isValidUsn && isValidName),
+      });
+    }
+
+    setBulkParsedRows(rows);
+    setBulkImportErrors(errors);
+  };
+
+  const handleExecuteBulkImport = async () => {
+    const validRows = bulkParsedRows.filter((r) => r.isValid);
+    if (validRows.length === 0) {
+      showToast('No valid rows found to import', 'error');
+      return;
+    }
+    setIsBulkImporting(true);
+    try {
+      const res = await bulkImportStudents(validRows);
+      if (res.imported > 0) {
+        setIsBulkImportOpen(false);
+        setBulkImportText('');
+        setBulkParsedRows([]);
+      }
+    } finally {
+      setIsBulkImporting(false);
+    }
+  };
+
   const handleOpenAssignClass = (student: Student) => {
     setAssigningClassStudent(student);
-    setTargetClassId(student.classId || 'unassigned');
+    const currentCls = classes.find((c) => c.id === student.classId);
+    const initialBranch =
+      (currentCls?.department && currentCls.department !== 'Department Unassigned'
+        ? currentCls.department
+        : student.branch && student.branch !== 'Department Unassigned'
+        ? student.branch
+        : '') || 'Computer Science & Engineering (CSE)';
+    const initialSem = currentCls?.semester || (student.semester > 0 ? student.semester : classes[0]?.semester || 1);
+    const matching = filterClassroomsByBranchAndSemester(classes, initialBranch, initialSem);
+    setAssignBranch(initialBranch);
+    setAssignSemester(initialSem);
+    setTargetClassId(student.classId || matching[0]?.id || 'unassigned');
   };
 
   const handleSaveAssignClass = async () => {
@@ -346,22 +530,29 @@ export const AdminStudentManagement: React.FC = () => {
 
     setIsActionLoading(true);
     try {
-      await updateStudent({
-        ...assigningClassStudent,
-        classId: targetCls.id,
-        className: targetCls.name,
-        semester: targetCls.semester,
-        branch: targetCls.department,
-        section: targetCls.section
-      });
+      if (transferStudentClassroom) {
+        const res = await transferStudentClassroom(assigningClassStudent.id, targetCls.id);
+        if (!res.success) {
+          return;
+        }
+      } else {
+        await updateStudent({
+          ...assigningClassStudent,
+          classId: targetCls.id,
+          className: targetCls.name,
+          semester: targetCls.semester,
+          branch: targetCls.department,
+          section: targetCls.section
+        });
+        showToast(`Assigned ${assigningClassStudent.name} to ${targetCls.name}`, 'success');
+        addAuditLog(
+          'Class Assignment Modified',
+          `${assigningClassStudent.name} (${assigningClassStudent.usn})`,
+          `Reassigned from ${assigningClassStudent.className} to ${targetCls.name}`,
+          'info'
+        );
+      }
 
-      showToast(`Assigned ${assigningClassStudent.name} to ${targetCls.name}`, 'success');
-      addAuditLog(
-        'Class Assignment Modified',
-        `${assigningClassStudent.name} (${assigningClassStudent.usn})`,
-        `Reassigned from ${assigningClassStudent.className} to ${targetCls.name}`,
-        'info'
-      );
       setAssigningClassStudent(null);
     } catch (err) {
       showToast('Failed to reassign classroom', 'error');
@@ -456,6 +647,18 @@ export const AdminStudentManagement: React.FC = () => {
             </button>
           )}
           <button
+            onClick={() => {
+              setBulkImportText('');
+              setBulkParsedRows([]);
+              setBulkImportErrors([]);
+              setIsBulkImportOpen(true);
+            }}
+            className="border border-gray-300 hover:bg-gray-50 text-gray-800 px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all"
+          >
+            <Upload size={14} />
+            <span>Bulk Import (CSV)</span>
+          </button>
+          <button
             onClick={handleOpenAddModal}
             className="bg-black hover:bg-gray-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition-all"
           >
@@ -465,188 +668,102 @@ export const AdminStudentManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. Stat Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Total Enrolled</span>
-            <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
-              <GraduationCap size={15} />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-gray-900">{totalStudentsCount}</div>
-          <p className="text-[11px] text-gray-500 mt-0.5">Students in directory</p>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Active Status</span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <CheckCircle2 size={15} />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-emerald-700">{activeStudentsCount}</div>
-          <p className="text-[11px] text-emerald-600 font-medium mt-0.5">Active accounts</p>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Classes Covered</span>
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <FolderTree size={15} />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-blue-700">{classesCoveredCount}</div>
-          <p className="text-[11px] text-blue-600 font-medium mt-0.5">Active class sections</p>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Avg. Attendance</span>
-            <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600">
-              <Award size={15} />
-            </div>
-          </div>
-          <div className={`text-2xl font-black ${avgAttendanceAll !== null ? 'text-gray-900' : 'text-gray-400 text-lg'}`}>
-            {avgAttendanceAll !== null ? `${avgAttendanceAll}%` : 'Not Available'}
-          </div>
-          <p className="text-[11px] text-gray-500 mt-0.5">
-            {avgAttendanceAll !== null ? 'Institute average' : 'No attendance data'}
-          </p>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-xs col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Below {minAttendanceThreshold}% (At Risk)</span>
-            <div className={`p-2 rounded-xl ${atRiskCount > 0 ? 'bg-rose-50 text-rose-600' : 'bg-gray-100 text-gray-500'}`}>
-              <AlertTriangle size={15} />
-            </div>
-          </div>
-          <div className={`text-2xl font-black ${atRiskCount > 0 ? 'text-rose-600' : 'text-gray-900'}`}>
-            {atRiskCount}
-          </div>
-          <p className="text-[11px] text-gray-500 mt-0.5">Attendance critical</p>
-        </div>
-      </div>
-
-      {/* 3. Search and Multi-Filter Controls */}
-      <div className="bg-white rounded-2xl border border-gray-200/80 p-4 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
-          {/* Search bar */}
-          <div className="lg:col-span-4 relative">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search by student name, USN, email, or class..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-black/10 focus:bg-white transition-all"
-            />
-          </div>
-
-          {/* Semester Filter */}
-          <div className="lg:col-span-2">
-            <select
-              value={semesterFilter}
-              onChange={(e) => setSemesterFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-            >
-              <option value="all">All Semesters</option>
-              <option value="unassigned">Semester: Not Available</option>
-              {availableSemesters.length > 0 ? (
-                availableSemesters.map((sem) => (
-                  <option key={sem} value={sem.toString()}>
-                    Semester {sem}
-                  </option>
-                ))
-              ) : (
-                [1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
-                  <option key={sem} value={sem.toString()}>
-                    Semester {sem}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {/* Department / Branch */}
-          <div className="lg:col-span-2">
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-            >
-              <option value="all">All Branches</option>
-              {availableBranches.length > 0 ? (
-                availableBranches.map((branch) => (
-                  <option key={branch} value={branch}>
-                    {branch}
-                  </option>
-                ))
-              ) : (
-                ['CSE', 'ISE', 'ECE', 'AIML'].map((b) => (
-                  <option key={b} value={b}>{b}</option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {/* Class Section */}
-          <div className="lg:col-span-2">
-            <select
-              value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-            >
-              <option value="all">All Class Sections ({classes.length})</option>
-              <option value="unassigned">Unassigned / Not Enrolled</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.department ? `(${c.department})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Attendance Health / Status */}
-          <div className="lg:col-span-2">
-            <select
-              value={attendanceFilter}
-              onChange={(e) => setAttendanceFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-            >
-              <option value="all">All Attendance</option>
-              <option value="safe">Safe (≥ 75%)</option>
-              <option value="warning">At Risk (&lt; 75%)</option>
-              <option value="unrecorded">Not Available (0 sessions)</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Active Filters Summary & Reset */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-gray-100 text-xs">
-          <div className="text-gray-500 font-medium">
-            Showing <strong className="text-gray-900">{filteredStudents.length}</strong> of {totalStudentsCount} registered students
-          </div>
-
-          {(searchQuery || semesterFilter !== 'all' || branchFilter !== 'all' || classFilter !== 'all' || statusFilter !== 'all' || attendanceFilter !== 'all') && (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setSemesterFilter('all');
-                setBranchFilter('all');
-                setClassFilter('all');
-                setStatusFilter('all');
-                setAttendanceFilter('all');
-              }}
-              className="text-xs font-bold text-gray-600 hover:text-black flex items-center gap-1.5 self-start sm:self-auto"
-            >
-              <RefreshCw size={12} />
-              <span>Reset All Filters</span>
-            </button>
-          )}
-        </div>
-      </div>
+      {/* 2. Search and Multi-Filter Controls */}
+      <FilterToolbar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search by student name, USN, email, or class..."
+        inlineSearchOnDesktop
+        filters={[
+          {
+            key: 'branch',
+            label: 'Department',
+            value: branchFilter,
+            onChange: setBranchFilter,
+            options: [
+              { value: 'all', label: 'All Branches' },
+              ...(availableBranches.length > 0 ? availableBranches : ['CSE', 'ISE', 'ECE', 'AIML']).map((b) => ({
+                value: b,
+                label: b,
+              })),
+            ],
+          },
+          {
+            key: 'semester',
+            label: 'Semester',
+            value: semesterFilter,
+            onChange: setSemesterFilter,
+            options: [
+              { value: 'all', label: 'All Semesters' },
+              { value: 'unassigned', label: 'Semester: Not Available' },
+              ...(availableSemesters.length > 0 ? availableSemesters : [1, 2, 3, 4, 5, 6, 7, 8]).map((sem) => ({
+                value: sem.toString(),
+                label: `Semester ${sem}`,
+              })),
+            ],
+          },
+          {
+            key: 'section',
+            label: 'Section',
+            value: classFilter,
+            onChange: setClassFilter,
+            options: [
+              { value: 'all', label: `All Class Sections (${classes.length})` },
+              { value: 'unassigned', label: 'Unassigned / Not Enrolled' },
+              ...classes.map((c) => ({
+                value: c.id,
+                label: `${c.name}${c.department ? ` (${c.department})` : ''}`,
+              })),
+            ],
+          },
+          {
+            key: 'attendance',
+            label: 'Attendance',
+            value: attendanceFilter,
+            onChange: setAttendanceFilter,
+            options: [
+              { value: 'all', label: 'All Attendance' },
+              { value: 'safe', label: 'Safe (>= 75%)' },
+              { value: 'warning', label: 'At Risk (< 75%)' },
+              { value: 'unrecorded', label: 'Not Available (0 sessions)' },
+            ],
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { value: 'all', label: 'All Statuses' },
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+            ],
+          },
+        ]}
+        onResetFilters={() => {
+          setSearchQuery('');
+          setSemesterFilter('all');
+          setBranchFilter('all');
+          setClassFilter('all');
+          setStatusFilter('all');
+          setAttendanceFilter('all');
+        }}
+        sortOptions={[
+          { value: 'name_asc', label: 'Name (A–Z)' },
+          { value: 'name_desc', label: 'Name (Z–A)' },
+          { value: 'usn_asc', label: 'USN (Ascending)' },
+          { value: 'attendance_desc', label: 'Attendance (High–Low)' },
+          { value: 'attendance_asc', label: 'Attendance (Low–High)' },
+          { value: 'ia_desc', label: 'Avg. IA (High–Low)' },
+        ]}
+        sortValue={sortBy}
+        onSortChange={(val) => setSortBy(val as typeof sortBy)}
+        rightSlot={
+          <span className="hidden lg:inline text-xs text-gray-500 font-medium whitespace-nowrap">
+            <strong className="text-gray-900">{filteredStudents.length}</strong> of {totalStudentsCount}
+          </span>
+        }
+      />
 
       {/* 4. Students Directory Table */}
       <div className="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
@@ -678,33 +795,35 @@ export const AdminStudentManagement: React.FC = () => {
             {/* Mobile Student Cards */}
             <div className="md:hidden divide-y divide-gray-100">
           {filteredStudents.map((student) => {
-            const isSafeAttendance = student.overallAttendance >= minAttendanceThreshold;
+            const isUnassigned = !student.classId || student.className === 'Unassigned';
+            const displayEmail =
+              (student.email && student.email.trim()) ||
+              userAccounts.find((u) => u.id === student.id)?.email?.trim() ||
+              '';
 
             return (
-              <div key={student.id} className="p-3.5 space-y-3 bg-white">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                    <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0">
-                      {student.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
-                    </div>
+              <div key={student.id} className="p-4 space-y-3 bg-white">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-3 min-w-0 pr-2">
+                    <UserAvatar name={student.name} size="md" variant="amber" />
                     <div className="min-w-0 truncate">
-                      <p className="font-bold text-xs text-gray-900 truncate" onClick={() => setViewingStudent(student)}>
+                      <p className="font-bold text-xs text-gray-900 truncate cursor-pointer" onClick={() => setViewingStudent(student)}>
                         {student.name}
                       </p>
                       {student.usn ? (
-                        <p className="font-mono text-[10.5px] text-gray-600 font-semibold">{student.usn}</p>
+                        <p className="font-mono text-[10.5px] text-gray-700 font-bold mt-0.5">{student.usn}</p>
                       ) : (
-                        <p className="font-mono text-[10px] text-amber-700 italic font-medium">USN: Not Available</p>
+                        <p className="font-mono text-[10px] text-amber-700 italic font-medium mt-0.5">USN: Not Available</p>
                       )}
-                      <p className="text-[10px] text-gray-400 truncate">
-                        {student.email && student.email.trim() ? student.email : <span className="italic">Email Not Available</span>}
+                      <p className="text-[10.5px] text-gray-400 truncate mt-0.5">
+                        {displayEmail ? displayEmail : <span className="italic">Email Not Available</span>}
                       </p>
                     </div>
                   </div>
                   <button
                     onClick={() => setStatusConfirmStudent(student)}
                     title="Click to toggle status"
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
                       student.status === 'active'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-rose-50 text-rose-700 border-rose-200'
@@ -715,75 +834,44 @@ export const AdminStudentManagement: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-gray-500">Enrolled Class:</span>
-                    <span className="font-semibold text-gray-800 truncate max-w-[190px]">
-                      {student.className === 'Unassigned' ? (
-                        <span className="text-gray-400 italic">Not Enrolled</span>
-                      ) : (
-                        student.className
-                      )}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-gray-500">Semester & Dept:</span>
-                    <span className="font-medium text-gray-700 truncate max-w-[190px]">
-                      {student.semester > 0 ? `Sem ${student.semester}` : 'Sem: Not Available'} • {student.branch || 'Not Assigned'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-gray-500">Attendance:</span>
-                    {student.totalClassesHeld > 0 ? (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-bold ${
-                          isSafeAttendance
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-rose-100 text-rose-800'
-                        }`}
-                      >
-                        {!isSafeAttendance && <AlertCircle size={10} />}
-                        {student.overallAttendance}% ({student.totalClassesAttended}/{student.totalClassesHeld})
+                <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-100 text-xs">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-gray-500 shrink-0">Class & Sem:</span>
+                    {isUnassigned ? (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                        Unassigned
                       </span>
                     ) : (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500">
-                        Not Available
+                      <span className="font-semibold text-gray-800 truncate text-right">
+                        {student.className} {student.semester > 0 ? `(Sem ${student.semester})` : ''}
                       </span>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-gray-500">Avg. IA Score:</span>
-                    {student.totalIATestsTaken && student.totalIATestsTaken > 0 ? (
-                      <span className="font-bold text-gray-900">{student.avgIA} / 30</span>
-                    ) : (
-                      <span className="text-gray-400 font-medium italic">Not Available</span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                <div className="flex items-center justify-end gap-2 pt-0.5">
                   <button
                     onClick={() => setViewingStudent(student)}
-                    className="flex-1 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold text-center flex items-center justify-center gap-1"
+                    className="flex-1 min-h-[36px] py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold text-center flex items-center justify-center gap-1"
                   >
-                    <Eye size={13} /> Profile
+                    <Eye size={13} /> View
                   </button>
                   <button
                     onClick={() => handleOpenAssignClass(student)}
-                    className="flex-1 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold text-center"
+                    className="flex-1 min-h-[36px] py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold text-center"
                   >
                     Assign Class
                   </button>
                   <button
                     onClick={() => handleOpenEdit(student)}
-                    className="p-1.5 rounded-lg text-gray-600 hover:text-black hover:bg-gray-100"
+                    className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg text-gray-600 hover:text-black hover:bg-gray-100 flex items-center justify-center"
                     title="Edit Record"
                   >
                     <Edit2 size={14} />
                   </button>
                   <button
                     onClick={() => setRemovingStudent(student)}
-                    className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50"
+                    className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center"
                     title="Remove Student"
                   >
                     <UserX size={14} />
@@ -802,30 +890,30 @@ export const AdminStudentManagement: React.FC = () => {
                 <th className="py-3 px-4">Student</th>
                 <th className="py-3 px-4">USN</th>
                 <th className="py-3 px-4">Class & Sem</th>
-                <th className="py-3 px-4">Overall Attendance</th>
-                <th className="py-3 px-4">Avg. IA Score</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {filteredStudents.map((student) => {
-                const isSafeAttendance = student.totalClassesHeld > 0 && student.overallAttendance >= minAttendanceThreshold;
+                const isUnassigned = !student.classId || student.className === 'Unassigned';
+                const displayEmail =
+                  (student.email && student.email.trim()) ||
+                  userAccounts.find((u) => u.id === student.id)?.email?.trim() ||
+                  '';
 
                 return (
                   <tr key={student.id} className="hover:bg-gray-50/60 transition-colors">
                     {/* Name & Contact */}
                     <td className="py-3.5 px-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0">
-                          {student.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
-                        </div>
+                        <UserAvatar name={student.name} size="md" variant="amber" />
                         <div className="min-w-0">
                           <p className="font-bold text-gray-900 truncate hover:text-blue-600 cursor-pointer" onClick={() => setViewingStudent(student)}>
                             {student.name}
                           </p>
                           <div className="flex items-center gap-2 text-[11px] text-gray-500 truncate mt-0.5">
-                            <span>{student.email && student.email.trim() ? student.email : <span className="text-gray-400 italic">Email Not Available</span>}</span>
+                            <span>{displayEmail ? displayEmail : <span className="text-gray-400 italic">Email Not Available</span>}</span>
                           </div>
                         </div>
                       </div>
@@ -846,52 +934,17 @@ export const AdminStudentManagement: React.FC = () => {
 
                     {/* Class & Semester */}
                     <td className="py-3.5 px-4">
-                      <p className="font-semibold text-gray-800">
-                        {student.className === 'Unassigned' ? (
-                          <span className="text-gray-400 italic">Not Enrolled</span>
-                        ) : (
-                          student.className
-                        )}
-                      </p>
-                      <p className="text-[10px] text-gray-500">
-                        {student.branch || 'Dept Not Assigned'} • {student.semester > 0 ? `Semester ${student.semester}` : 'Semester: Not Available'}
-                      </p>
-                    </td>
-
-                    {/* Attendance % */}
-                    <td className="py-3.5 px-4">
-                      {student.totalClassesHeld > 0 ? (
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              isSafeAttendance
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-rose-100 text-rose-800 border border-rose-200'
-                            }`}
-                          >
-                            {!isSafeAttendance && <AlertCircle size={10} />}
-                            {student.overallAttendance}%
-                          </span>
-                          <span className="text-[10px] text-gray-400">
-                            ({student.totalClassesAttended}/{student.totalClassesHeld})
-                          </span>
-                        </div>
+                      {isUnassigned ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                          Unassigned
+                        </span>
                       ) : (
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500 border border-gray-200">
-                            Not Available
-                          </span>
-                          <span className="text-[10px] text-gray-400">(0 sessions)</span>
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Avg IA Score */}
-                    <td className="py-3.5 px-4">
-                      {student.totalIATestsTaken && student.totalIATestsTaken > 0 ? (
-                        <span className="font-bold text-gray-900">{student.avgIA} / 30</span>
-                      ) : (
-                        <span className="text-gray-400 font-medium italic">Not Available</span>
+                        <>
+                          <p className="font-semibold text-gray-800">{student.className}</p>
+                          <p className="text-[10px] text-gray-500">
+                            {student.branch || 'Dept Not Assigned'} • {student.semester > 0 ? `Semester ${student.semester}` : 'Semester: Not Available'}
+                          </p>
+                        </>
                       )}
                     </td>
 
@@ -923,8 +976,12 @@ export const AdminStudentManagement: React.FC = () => {
                         </button>
                         <button
                           onClick={() => handleOpenAssignClass(student)}
-                          className="px-2 py-1 rounded-lg bg-gray-100 hover:bg-blue-100 hover:text-blue-800 text-gray-700 text-[11px] font-bold transition-colors"
-                          title="Assign to another class"
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                            isUnassigned
+                              ? 'bg-black hover:bg-gray-800 text-white shadow-xs'
+                              : 'bg-gray-100 hover:bg-blue-100 hover:text-blue-800 text-gray-700'
+                          }`}
+                          title="Assign Branch, Semester & Class Section"
                         >
                           Assign Class
                         </button>
@@ -998,57 +1055,55 @@ export const AdminStudentManagement: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="e.g. 1RV22CS095"
+                    minLength={3}
+                    maxLength={25}
+                    pattern="[0-9A-Za-z]{3,25}"
+                    title="3 to 25 uppercase alphanumeric characters without spaces or symbols"
+                    placeholder="e.g. 2JH22CS095"
                     value={addForm.usn}
-                    onChange={(e) => setAddForm({ ...addForm, usn: e.target.value })}
+                    onChange={(e) => setAddForm({ ...addForm, usn: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '') })}
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white font-mono uppercase"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-gray-700 block mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="e.g. ramesh.cs22@rvce.edu.in"
-                    value={addForm.email}
-                    onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-gray-700 block mb-1">Phone Number</label>
-                  <input
-                    type="text"
-                    placeholder="+91 98765 00000"
-                    value={addForm.phone}
-                    onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white font-mono"
-                  />
-                </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Email Address *</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="e.g. ramesh.cs22@jcet.edu.in"
+                  value={addForm.email}
+                  onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
+                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="font-bold text-gray-700 block mb-1">Branch / Dept *</label>
-                  <select
+                  <label className="font-bold text-gray-700 block mb-1">Department *</label>
+                  <DepartmentSelectField
                     value={addForm.branch}
-                    onChange={(e) => setAddForm({ ...addForm, branch: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-                  >
-                    <option value="CSE">CSE</option>
-                    <option value="ISE">ISE</option>
-                    <option value="ECE">ECE</option>
-                  </select>
+                    onChange={(val) => {
+                      const matching = filterClassroomsByBranchAndSemester(classes, val, addForm.semester);
+                      setAddForm({ ...addForm, branch: val, classId: matching[0]?.id || '' });
+                    }}
+                    required
+                    selectClassName="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white text-xs"
+                    inputClassName="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white text-xs"
+                  />
                 </div>
 
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">Semester *</label>
                   <select
+                    required
                     value={addForm.semester}
-                    onChange={(e) => setAddForm({ ...addForm, semester: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const nextSem = Number(e.target.value);
+                      const matching = filterClassroomsByBranchAndSemester(classes, addForm.branch, nextSem);
+                      setAddForm({ ...addForm, semester: nextSem, classId: matching[0]?.id || '' });
+                    }}
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
                   >
                     <option value={1}>1st Sem</option>
@@ -1065,79 +1120,85 @@ export const AdminStudentManagement: React.FC = () => {
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">Class Section *</label>
                   <select
-                    value={addForm.classId}
+                    required
+                    disabled={filteredAddClassrooms.length === 0}
+                    value={selectedAddClass ? selectedAddClass.id : ''}
                     onChange={(e) => setAddForm({ ...addForm, classId: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
+                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white disabled:opacity-60"
                   >
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {filteredAddClassrooms.length === 0 ? (
+                      <option value="">No active classroom available</option>
+                    ) : (
+                      filteredAddClassrooms.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.section ? `Section ${c.section} — ${c.name}` : c.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="font-bold text-gray-700 block mb-1">Initial Attendance %</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={addForm.overallAttendance}
-                    onChange={(e) => setAddForm({ ...addForm, overallAttendance: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-                  />
+              {filteredAddClassrooms.length === 0 ? (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
+                  No active classroom exists for <strong>{addForm.branch || 'selected department'}</strong> in <strong>Semester {addForm.semester}</strong>. Please choose a valid Department & Semester or create the classroom first.
                 </div>
-                <div>
-                  <label className="font-bold text-gray-700 block mb-1">Initial Avg IA (Max 30)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={30}
-                    step={0.5}
-                    value={addForm.avgIA}
-                    onChange={(e) => setAddForm({ ...addForm, avgIA: Number(e.target.value) })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-                  />
+              ) : selectedAddClass ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-700">
+                  <span>
+                    Linked Class Teacher:{' '}
+                    <strong className="text-slate-900">
+                      {selectedAddClass.classTeacherName || 'Unassigned'}
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                    Active Account by Default
+                  </span>
                 </div>
-                <div>
-                  <label className="font-bold text-gray-700 block mb-1">Assigned Mentor</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Dr. K. Srinivas"
-                    value={addForm.mentorName}
-                    onChange={(e) => setAddForm({ ...addForm, mentorName: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-                  />
-                </div>
-              </div>
+              ) : null}
 
-              <div>
-                <label className="font-bold text-gray-700 block mb-1">Account Activation Status</label>
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer font-medium text-gray-700">
-                    <input
-                      type="radio"
-                      name="status"
-                      checked={addForm.status === 'active'}
-                      onChange={() => setAddForm({ ...addForm, status: 'active' })}
-                      className="text-black focus:ring-black"
-                    />
-                    <span>Active (Permit Portal Access)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer font-medium text-gray-700">
-                    <input
-                      type="radio"
-                      name="status"
-                      checked={addForm.status === 'inactive'}
-                      onChange={() => setAddForm({ ...addForm, status: 'inactive' })}
-                      className="text-black focus:ring-black"
-                    />
-                    <span>Inactive (Suspended)</span>
-                  </label>
+              {/* Auto-Generated Temporary Password */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-black text-gray-800">
+                  <Lock size={13} className="text-blue-600" />
+                  <span>Auto-Generated Temporary Password</span>
                 </div>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 px-3 py-2 rounded-xl bg-white border border-gray-200 font-mono text-xs font-bold text-slate-900 select-all">
+                    {addForm.password}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(addForm.password);
+                        setCopiedTempPassword(true);
+                        showToast('Temporary password copied to clipboard', 'success');
+                        setTimeout(() => setCopiedTempPassword(false), 2000);
+                      } catch {
+                        showToast('Could not access clipboard; please copy manually', 'warning');
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                  >
+                    {copiedTempPassword ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedTempPassword ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopiedTempPassword(false);
+                      setAddForm({ ...addForm, password: generateStrongTempPassword() });
+                    }}
+                    title="Regenerate temporary password"
+                    className="p-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 shrink-0 transition-colors"
+                  >
+                    <RefreshCw size={13} />
+                  </button>
+                </div>
+                <p className="text-[10px] text-gray-500 leading-relaxed">
+                  Share this temporary password with the student. Initial attendance and IA default to 0, and account status defaults to Active.
+                </p>
               </div>
 
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
@@ -1150,9 +1211,10 @@ export const AdminStudentManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs"
+                  disabled={isActionLoading || !selectedAddClass}
+                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs disabled:opacity-50"
                 >
-                  Create Student Account
+                  {isActionLoading ? 'Creating...' : 'Create Student Account'}
                 </button>
               </div>
             </form>
@@ -1166,9 +1228,7 @@ export const AdminStudentManagement: React.FC = () => {
           <div className="bg-white w-full max-w-xl rounded-3xl p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-900 flex items-center justify-center font-bold text-sm">
-                  {viewingStudent.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()}
-                </div>
+                <UserAvatar name={viewingStudent.name} size="lg" variant="amber" />
                 <div>
                   <h3 className="text-base font-black text-gray-900">{viewingStudent.name}</h3>
                   <div className="flex items-center gap-2 mt-0.5 flex-wrap">
@@ -1321,6 +1381,39 @@ export const AdminStudentManagement: React.FC = () => {
                 </div>
               </div>
 
+              {/* Guardian & Emergency Communications */}
+              <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
+                <div className="flex items-center justify-between mb-1">
+                  <h4 className="font-bold text-amber-950 text-xs flex items-center gap-1.5">
+                    <ShieldCheck size={14} className="text-amber-700" />
+                    <span>Guardian & Emergency Communications</span>
+                  </h4>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200/60 text-amber-900 uppercase">
+                    Preference: {viewingStudent.preferredContactMethod || 'In-App'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">Guardian Name & Relation</span>
+                    <span className="font-bold text-gray-900">
+                      {viewingStudent.guardianName || 'Not Set'} {viewingStudent.guardianRelation ? `(${viewingStudent.guardianRelation})` : ''}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">Guardian Phone</span>
+                    <span className="font-mono text-gray-900 font-semibold">{viewingStudent.guardianPhone || 'Not Set'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">Guardian Email</span>
+                    <span className="text-gray-800">{viewingStudent.guardianEmail || 'Not Set'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-gray-500 block">Shortage Alert Threshold</span>
+                    <span className="font-semibold text-rose-700">Notify below {viewingStudent.guardianAlertThreshold ?? 75}% attendance</span>
+                  </div>
+                </div>
+              </div>
+
               <div className="pt-2 flex items-center justify-between">
                 <button
                   type="button"
@@ -1419,15 +1512,13 @@ export const AdminStudentManagement: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">Department / Branch</label>
-                  <select
+                  <DepartmentSelectField
                     value={editForm.branch}
-                    onChange={(e) => setEditForm({ ...editForm, branch: e.target.value })}
-                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
-                  >
-                    <option value="CSE">CSE</option>
-                    <option value="ISE">ISE</option>
-                    <option value="ECE">ECE</option>
-                  </select>
+                    onChange={(val) => setEditForm({ ...editForm, branch: val })}
+                    required
+                    selectClassName="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white text-xs"
+                    inputClassName="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white text-xs"
+                  />
                 </div>
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">Semester</label>
@@ -1560,22 +1651,61 @@ export const AdminStudentManagement: React.FC = () => {
                 </p>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Branch / Department *</label>
+                  <DepartmentSelectField
+                    value={assignBranch}
+                    onChange={(val) => {
+                      setAssignBranch(val);
+                      const matching = filterClassroomsByBranchAndSemester(classes, val, assignSemester);
+                      setTargetClassId(matching[0]?.id || 'unassigned');
+                    }}
+                    required
+                    selectClassName="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white text-xs"
+                    inputClassName="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Semester *</label>
+                  <select
+                    value={assignSemester}
+                    onChange={(e) => {
+                      const nextSem = Number(e.target.value);
+                      setAssignSemester(nextSem);
+                      const matching = filterClassroomsByBranchAndSemester(classes, assignBranch, nextSem);
+                      setTargetClassId(matching[0]?.id || 'unassigned');
+                    }}
+                    className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
+                      <option key={s} value={s}>Semester {s}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
-                <label className="font-bold text-gray-700 block mb-1.5">Select New Class Section *</label>
+                <label className="font-bold text-gray-700 block mb-1.5">Select Class Section *</label>
                 <select
                   value={targetClassId}
                   onChange={(e) => setTargetClassId(e.target.value)}
                   className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
                 >
                   <option value="unassigned">— Unassigned (Remove from classroom) —</option>
-                  {classes.map((c) => (
+                  {filteredAssignClassrooms.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.department} - Sem {c.semester})
+                      {c.section ? `Section ${c.section} — ${c.name}` : c.name}
                     </option>
                   ))}
                 </select>
+                {filteredAssignClassrooms.length === 0 && (
+                  <p className="text-[11px] text-amber-700 font-medium mt-1">
+                    No active classroom found for {assignBranch} (Sem {assignSemester}).
+                  </p>
+                )}
                 <p className="text-[11px] text-gray-400 mt-1">
-                  Reallocating the student will update their attendance and IA evaluation tracking to the appointed Class Teacher of that section.
+                  Assigning a section updates the student&apos;s Branch, Semester, Class Section, and linked Class Teacher together.
                 </p>
               </div>
 
@@ -1694,6 +1824,168 @@ export const AdminStudentManagement: React.FC = () => {
                 {isActionLoading && <RefreshCw size={12} className="animate-spin" />}
                 Confirm Removal
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Bulk Student Import Modal (CSV/Excel) */}
+      {isBulkImportOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
+          <div className="bg-white w-full max-w-2xl rounded-3xl p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
+                  <Upload size={16} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-gray-900">Bulk Import Students (CSV / Excel)</h3>
+                  <p className="text-[10px] text-gray-400">Quickly upload or paste multiple student enrollment records</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsBulkImportOpen(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-black hover:bg-gray-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              {/* Instructions and Format Guide */}
+              <div className="p-3 bg-purple-50/60 rounded-2xl border border-purple-100 text-purple-950 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold flex items-center gap-1.5">
+                    <FileText size={13} className="text-purple-700" /> Expected Column Order (Comma-separated):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const template = `usn,name,email,department,semester,section,phone,guardian_name,guardian_phone\n2JH22CS101,Aarav Patel,aarav@college.edu.in,CSE,5,A,+91 98765 11111,Mahesh Patel,+91 98450 11111\n2JH22CS102,Diya Rao,diya@college.edu.in,CSE,5,A,+91 98765 22222,Kavitha Rao,+91 98450 22222`;
+                      handleParseBulkCSV(template);
+                    }}
+                    className="text-[10px] text-purple-700 font-bold hover:underline flex items-center gap-1"
+                  >
+                    <Download size={11} /> Load Sample Template
+                  </button>
+                </div>
+                <code className="block bg-white/80 p-2 rounded-xl text-[10.5px] font-mono text-purple-900 overflow-x-auto">
+                  usn, name, email, department, semester, section, phone, guardian_name, guardian_phone
+                </code>
+              </div>
+
+              {/* Paste or Upload Area */}
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">
+                  Paste CSV Content or Drag File:
+                </label>
+                <textarea
+                  rows={6}
+                  value={bulkImportText}
+                  onChange={(e) => handleParseBulkCSV(e.target.value)}
+                  placeholder="2JH22CS101, Aarav Patel, aarav@college.edu.in, CSE, 5, A, +91 98765 11111, Mahesh Patel, +91 98450 11111&#10;2JH22CS102, Diya Rao, diya@college.edu.in, CSE, 5, A, +91 98765 22222, Kavitha Rao, +91 98450 22222"
+                  className="w-full p-3 font-mono text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:outline-none focus:bg-white resize-y"
+                />
+              </div>
+
+              {/* File upload input button */}
+              <div className="flex items-center gap-3">
+                <label className="cursor-pointer px-3 py-1.5 rounded-xl border border-gray-300 hover:bg-gray-50 text-gray-700 font-bold text-xs flex items-center gap-1.5">
+                  <Upload size={13} />
+                  <span>Choose .CSV File</span>
+                  <input
+                    type="file"
+                    accept=".csv,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) {
+                        const reader = new FileReader();
+                        reader.onload = (evt) => {
+                          const text = evt.target?.result as string;
+                          if (text) handleParseBulkCSV(text);
+                        };
+                        reader.readAsText(file);
+                      }
+                    }}
+                  />
+                </label>
+                {bulkParsedRows.length > 0 && (
+                  <span className="text-gray-500 font-medium">
+                    Parsed <strong className="text-gray-900">{bulkParsedRows.length}</strong> rows (
+                    <span className="text-emerald-700 font-bold">{bulkParsedRows.filter(r => r.isValid).length} valid</span>)
+                  </span>
+                )}
+              </div>
+
+              {/* Row Preview Table */}
+              {bulkParsedRows.length > 0 && (
+                <div className="border border-gray-200 rounded-2xl overflow-hidden max-h-48 overflow-y-auto">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-gray-100 text-gray-600 font-bold sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">USN</th>
+                        <th className="py-2 px-3">Name</th>
+                        <th className="py-2 px-3">Dept & Sem</th>
+                        <th className="py-2 px-3">Guardian</th>
+                        <th className="py-2 px-3 text-right">Validation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {bulkParsedRows.map((r, idx) => (
+                        <tr key={idx} className={r.isValid ? 'hover:bg-gray-50' : 'bg-rose-50/50'}>
+                          <td className="py-2 px-3 font-mono font-bold text-gray-900">{r.usn || '-'}</td>
+                          <td className="py-2 px-3">{r.name || '-'}</td>
+                          <td className="py-2 px-3">{r.department} • Sem {r.semester} ({r.section})</td>
+                          <td className="py-2 px-3">{r.guardianName ? `${r.guardianName} (${r.guardianPhone})` : 'None'}</td>
+                          <td className="py-2 px-3 text-right">
+                            {r.isValid ? (
+                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                                Ready
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
+                                Invalid
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {bulkImportErrors.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
+                  <span className="font-bold flex items-center gap-1"><AlertTriangle size={12} /> Warnings:</span>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {bulkImportErrors.slice(0, 3).map((err, i) => (
+                      <li key={i}>{err}</li>
+                    ))}
+                    {bulkImportErrors.length > 3 && <li>...and {bulkImportErrors.length - 3} more</li>}
+                  </ul>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsBulkImportOpen(false)}
+                  className="px-4 py-2 rounded-xl text-gray-600 font-bold hover:bg-gray-100 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteBulkImport}
+                  disabled={isBulkImporting || bulkParsedRows.filter(r => r.isValid).length === 0}
+                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                >
+                  {isBulkImporting && <RefreshCw size={13} className="animate-spin" />}
+                  <span>Import {bulkParsedRows.filter(r => r.isValid).length} Valid Students</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

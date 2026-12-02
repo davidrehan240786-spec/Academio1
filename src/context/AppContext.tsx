@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { inferDepartmentFromClassroomName } from '../constants/departments';
 import {
   UserRole,
   College,
@@ -21,7 +22,9 @@ import {
   StudentJoinRequest,
   SubjectAssessmentConfig,
   AssessmentHistoryRecord,
-  ClassroomSubjectAllocation
+  ClassroomSubjectAllocation,
+  TeachingAssignmentRequest,
+  TimetableEntry,
 } from '../types/academic';
 import {
   initialColleges,
@@ -44,6 +47,7 @@ import {
   initialSubjectAssessmentConfigs,
   initialAssessmentHistory,
   initialNotifications,
+  initialTimetables,
 } from '../data/mockData';
 import {
   supabase,
@@ -53,6 +57,7 @@ import {
   signOut as supabaseSignOut,
   resetPasswordForEmail as supabaseResetPasswordForEmail,
   updatePassword as supabaseUpdatePassword,
+  verifyAuthTokenHash,
   getCurrentUser,
   fetchProfile,
   onAuthStateChange,
@@ -65,6 +70,7 @@ import {
   listProfiles,
   listClassTeacherAssignments,
   listAllSubjectTeacherAssignments,
+  listTeachingRequests,
   listAllEnrollments,
   listAuditLogs,
   ListAuditLogsOptions,
@@ -73,6 +79,8 @@ import {
   adminUpdateUserRole,
   adminUpdateProfile,
   coordinatorUpdateStudentProfile,
+  coordinatorUpdateFacultyProfile,
+  coordinatorToggleFacultyStatus,
   adminToggleUserStatus,
   adminProvisionUser,
   listJoinRequests,
@@ -84,14 +92,25 @@ import {
   listClassroomAssignmentMarks,
   addEnrollment as supabaseAddEnrollment,
   removeEnrollment as supabaseRemoveEnrollment,
+  enrollStudentInClassroom as supabaseEnrollStudentInClassroom,
   assignSubjectTeacher as supabaseAssignSubjectTeacher,
   removeSubjectTeacherAssignment as supabaseRemoveSubjectTeacherAssignment,
   adminCreateClassroom,
+  updateClassroom as supabaseUpdateClassroom,
   adminCreateSubject,
+  adminListUserEmails,
+  updateSubject as supabaseUpdateSubject,
+  deleteSubject as supabaseDeleteSubject,
   adminAssignSubjectTeacher as supabaseAdminAssignSubjectTeacher,
   adminRemoveSubjectTeacher as supabaseAdminRemoveSubjectTeacher,
+  requestSubjectTeacherAssignment as supabaseRequestSubjectTeacher,
+  respondToTeachingRequest as supabaseRespondToTeachingRequest,
+  cancelTeachingRequest as supabaseCancelTeachingRequest,
   fetchAcademicConfig,
   adminUpdateAcademicConfig,
+  listSubjectAssessmentConfigs,
+  upsertSubjectAssessmentConfig,
+  deleteSubjectAssessmentConfig,
   listAnnouncements,
   insertAnnouncement,
   deleteAnnouncement as supabaseDeleteAnnouncement,
@@ -111,6 +130,14 @@ import {
   uploadAssignmentAttachment,
   uploadSubmissionFile,
   getAssignmentFileUrl,
+  listTimetables,
+  listClassroomTimetable,
+  upsertTimetableRecord as supabaseUpsertTimetable,
+  deleteTimetableRecord as supabaseDeleteTimetable,
+  transferStudentClassroom as supabaseTransferStudentClassroom,
+  adminPromoteClassroomStudents as supabasePromoteClassroomStudents,
+  respondAndApplyCorrectionRequest as supabaseRespondAndApplyCorrectionRequest,
+  updateStudentProfileExtended as supabaseUpdateStudentProfileExtended,
 } from '../lib/supabase';
 import {
   dbRoleToFrontend,
@@ -131,6 +158,8 @@ import {
   notificationToDbRow,
   persistentAssignmentToAssignment,
   submissionRowToSubmissionItem,
+  timetableRowToEntry,
+  entryToTimetableRow,
 } from '../lib/mappers';
 import {
   computeClassroomAttendanceMetrics,
@@ -240,8 +269,14 @@ interface AppContextType {
   subjectConfigs: SubjectAssessmentConfig[];
   assessmentHistory: AssessmentHistoryRecord[];
   getSubjectConfig: (subjectCode: string) => SubjectAssessmentConfig;
-  updateSubjectConfig: (config: SubjectAssessmentConfig) => void;
-  resetSubjectConfig: (subjectCode: string) => void;
+  updateSubjectConfig: (
+    config: SubjectAssessmentConfig,
+    scope?: { classroomId?: string; subjectId?: string }
+  ) => Promise<{ success: boolean; error?: string }>;
+  resetSubjectConfig: (
+    subjectCode: string,
+    scope?: { classroomId?: string; subjectId?: string }
+  ) => Promise<{ success: boolean; error?: string }>;
   toasts: ToastItem[];
 
   showToast: (message: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
@@ -251,11 +286,12 @@ interface AppContextType {
   addCollege: (c: Omit<College, 'id'>) => void;
   updateCollege: (c: College) => void;
   toggleCollegeStatus: (id: string) => void;
-  addStudent: (s: Omit<Student, 'id'>) => void;
+  addStudent: (s: Omit<Student, 'id'> & { password?: string }) => Promise<boolean> | boolean | void;
+  enrollExistingStudent: (classroomId: string, studentId: string) => Promise<boolean>;
   updateStudent: (s: Student) => Promise<void> | void;
   deleteStudent: (id: string) => Promise<void> | void;
-  addClassTeacher: (t: Omit<ClassTeacher, 'id'>) => Promise<void> | void;
-  addSubjectTeacher: (t: Omit<SubjectTeacher, 'id'>) => Promise<void> | void;
+  addClassTeacher: (t: Omit<ClassTeacher, 'id'> & { password?: string; subjectIds?: string[] }) => Promise<boolean> | boolean | void;
+  addSubjectTeacher: (t: Omit<SubjectTeacher, 'id'> & { password?: string; assignedClassId?: string }) => Promise<boolean> | boolean | void;
   assignTeacherToSubject: (subjectCode: string, classId: string, teacherName: string) => void;
   updateAcademicConfig: (cfg: AcademicConfig) => Promise<{ success: boolean; error?: string }>;
   createAssignment: (a: Omit<Assignment, 'id'>, attachmentFile?: File) => Promise<boolean | void>;
@@ -273,7 +309,7 @@ interface AppContextType {
   rejectStudentJoinRequest: (id: string, reason?: string) => void;
 
   // Admin Account & Role Actions
-  addUserAccount: (user: Omit<UserAccount, 'id' | 'createdAt' | 'lastLogin'>) => Promise<{ success: boolean; error?: string }> | void;
+  addUserAccount: (user: Omit<UserAccount, 'id' | 'createdAt' | 'lastLogin'> & { password?: string }) => Promise<{ success: boolean; error?: string }> | void;
   updateUserAccount: (user: UserAccount) => void;
   toggleUserStatus: (id: string, explicitStatus?: 'active' | 'suspended' | 'inactive') => Promise<void> | void;
   changeUserRole: (id: string, newRole: UserRole) => void;
@@ -285,15 +321,17 @@ interface AppContextType {
     department: string;
     status: 'active' | 'inactive';
     assignedClassId?: string;
+    password?: string;
   }) => Promise<boolean> | boolean;
   promoteTeacherToClassTeacher: (teacherId: string, assignedClassId?: string) => void;
-  assignClassTeacherToClass: (classTeacherId: string, classId: string) => void;
-  removeClassTeacherAssignment: (classTeacherId: string) => void;
+  assignClassTeacherToClass: (classTeacherId: string, classId: string) => Promise<void> | void;
+  removeClassTeacherAssignment: (classTeacherId: string, classroomId?: string) => Promise<void> | void;
   toggleClassTeacherStatus: (classTeacherId: string) => void;
   addAuditLog: (action: string, targetResource: string, details: string, status?: 'success' | 'warning' | 'info') => void;
 
   // Class & Subject Management (Admin Phase 4)
   allSubjectAllocations: ClassroomSubjectAllocation[];
+  teachingRequests: TeachingAssignmentRequest[];
   createClassroom: (params: {
     name: string;
     semester: string;
@@ -302,7 +340,21 @@ interface AppContextType {
     joinCode?: string;
     classTeacherId?: string;
     department?: string;
+    roomNumber?: string;
   }) => Promise<{ success: boolean; data?: any; error?: string }>;
+  updateClassroom: (
+    classroomId: string,
+    params: {
+      name: string;
+      semester: string;
+      section: string;
+      academicYear?: string;
+      joinCode?: string;
+      classTeacherId?: string;
+      department?: string;
+      roomNumber?: string;
+    }
+  ) => Promise<{ success: boolean; data?: any; error?: string }>;
   createSubject: (params: {
     name: string;
     code: string;
@@ -310,6 +362,11 @@ interface AppContextType {
     semester?: number;
     credits?: number;
   }) => Promise<{ success: boolean; data?: any; error?: string }>;
+  updateSubject: (
+    subjectId: string,
+    params: { name: string; code: string }
+  ) => Promise<{ success: boolean; data?: any; error?: string }>;
+  deleteSubject: (subjectId: string) => Promise<{ success: boolean; error?: string }>;
   adminAssignSubjectTeacher: (
     classroomId: string,
     subjectId: string,
@@ -320,12 +377,43 @@ interface AppContextType {
     subjectId: string,
     teacherId: string
   ) => Promise<{ success: boolean; error?: string }>;
+  pendingTeachingRequests: TeachingAssignmentRequest[];
+  respondToTeachingRequest: (
+    classroomId: string,
+    subjectId: string,
+    decision: 'accepted' | 'rejected',
+    note?: string
+  ) => Promise<{ success: boolean; error?: string }>;
 
-  // Password Recovery Actions
+  // Password Recovery & First-Login Password Change Actions
   isPasswordRecovery: boolean;
   setIsPasswordRecovery: (val: boolean) => void;
+  mustChangePassword: boolean;
+  passwordSetupMode: 'invite' | 'recovery' | null;
+  setPasswordSetupMode: (mode: 'invite' | 'recovery' | null) => void;
+  authCallbackError: string | null;
+  clearAuthCallbackError: () => void;
   requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string; errorDetails?: AuthErrorDetails | null }>;
   updatePassword: (newPassword: string) => Promise<{ success: boolean; error?: string; errorDetails?: AuthErrorDetails | null }>;
+
+  // Phase 6: College Management Workflows
+  timetables: TimetableEntry[];
+  upsertTimetableEntry: (entry: Omit<TimetableEntry, 'id'> & { id?: string }) => Promise<{ success: boolean; error?: string }>;
+  deleteTimetableEntry: (id: string) => Promise<{ success: boolean; error?: string }>;
+  bulkImportStudents: (studentsList: Partial<Student>[]) => Promise<{ imported: number; errors: string[] }>;
+  bulkImportFaculty: (facultyList: any[]) => Promise<{ imported: number; errors: string[] }>;
+  transferStudentClassroom: (studentId: string, targetClassroomId: string) => Promise<{ success: boolean; error?: string }>;
+  promoteClassroomStudents: (sourceClassroomId: string, targetSemester: number, targetClassroomId?: string) => Promise<{ success: boolean; promotedCount: number; error?: string }>;
+  rolloverAcademicYear: (newAcademicYear: string, semesterType: 'ODD' | 'EVEN') => Promise<{ success: boolean; error?: string }>;
+  resolveCorrectionRequestWithLedger: (requestId: string, decision: 'approved' | 'rejected', note: string, applyToLedger?: boolean) => Promise<{ success: boolean; error?: string }>;
+  updateStudentGuardian: (studentId: string, guardianData: {
+    guardianName?: string;
+    guardianPhone?: string;
+    guardianEmail?: string;
+    guardianRelation?: string;
+    preferredContactMethod?: 'in_app' | 'email' | 'sms' | 'whatsapp';
+    guardianAlertThreshold?: number;
+  }) => Promise<{ success: boolean; error?: string }>;
 }
 
 /**
@@ -344,7 +432,106 @@ export function clearAcademioLegacyStorage(): void {
   }
 }
 
-const AppContext = createContext<AppContextType | undefined>(undefined);
+function buildDemoSubjectAllocations(): ClassroomSubjectAllocation[] {
+  return [
+    {
+      id: 'cls-1_sub-1_t-4',
+      classroomId: 'cls-1',
+      classroomName: '5th Sem CSE - Section A',
+      subjectId: 'sub-1',
+      subjectCode: '21CS51',
+      subjectName: 'Management & Entrepreneurship',
+      teacherId: 't-4',
+      teacherName: 'Prof. Mohan K.',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+    {
+      id: 'cls-1_sub-2_t-1',
+      classroomId: 'cls-1',
+      classroomName: '5th Sem CSE - Section A',
+      subjectId: 'sub-2',
+      subjectCode: '21CS52',
+      subjectName: 'Computer Networks',
+      teacherId: 't-1',
+      teacherName: 'Prof. Ananya Sharma',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+    {
+      id: 'cls-2_sub-2_t-1',
+      classroomId: 'cls-2',
+      classroomName: '5th Sem CSE - Section B',
+      subjectId: 'sub-2',
+      subjectCode: '21CS52',
+      subjectName: 'Computer Networks',
+      teacherId: 't-1',
+      teacherName: 'Prof. Ananya Sharma',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+    {
+      id: 'cls-1_sub-3_ct-1',
+      classroomId: 'cls-1',
+      classroomName: '5th Sem CSE - Section A',
+      subjectId: 'sub-3',
+      subjectCode: '21CS53',
+      subjectName: 'Database Management Systems',
+      teacherId: 'ct-1',
+      teacherName: 'Dr. K. Srinivas',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+    {
+      id: 'cls-1_sub-4_t-3',
+      classroomId: 'cls-1',
+      classroomName: '5th Sem CSE - Section A',
+      subjectId: 'sub-4',
+      subjectCode: '21CS54',
+      subjectName: 'Theory of Computation',
+      teacherId: 't-3',
+      teacherName: 'Prof. Prakash Rao',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+    {
+      id: 'cls-1_sub-5_t-1',
+      classroomId: 'cls-1',
+      classroomName: '5th Sem CSE - Section A',
+      subjectId: 'sub-5',
+      subjectCode: '21CSL57',
+      subjectName: 'Computer Networks Laboratory',
+      teacherId: 't-1',
+      teacherName: 'Prof. Ananya Sharma',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+    {
+      id: 'cls-1_sub-6_ct-1',
+      classroomId: 'cls-1',
+      classroomName: '5th Sem CSE - Section A',
+      subjectId: 'sub-6',
+      subjectCode: '21CSL58',
+      subjectName: 'DBMS Laboratory with Mini Project',
+      teacherId: 'ct-1',
+      teacherName: 'Dr. K. Srinivas',
+      teacherDepartment: 'Computer Science & Engineering',
+      status: 'accepted',
+    },
+  ];
+}
+
+const globalForAppContext = globalThis as typeof globalThis & {
+  __academioAppContext?: React.Context<AppContextType | undefined>;
+};
+
+const AppContext =
+  globalForAppContext.__academioAppContext ??
+  createContext<AppContextType | undefined>(undefined);
+
+if (import.meta.env.DEV) {
+  globalForAppContext.__academioAppContext = AppContext;
+}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // Navigation & Role State — strictly default to 'student' in all modes
@@ -360,6 +547,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(false);
+  const [passwordSetupMode, setPasswordSetupMode] = useState<'invite' | 'recovery' | null>(null);
+  const [authCallbackError, setAuthCallbackError] = useState<string | null>(null);
+  const clearAuthCallbackError = () => setAuthCallbackError(null);
+  const mustChangePassword = Boolean(isSupabaseConfigured && currentUser?.profile?.must_change_password);
 
   // Entities State: Master reference datasets (colleges, departments, config) remain
   // institutional baselines. Dynamic entities (classes, subjects, students, teachers, etc.)
@@ -372,23 +563,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [subjectTeachers, setSubjectTeachers] = useState<SubjectTeacher[]>(isSupabaseConfigured ? [] : initialSubjectTeachers);
   const [teacherCourses, setTeacherCourses] = useState<TeacherCourse[]>(isSupabaseConfigured ? [] : initialTeacherCourses);
   const [allSubjectAllocations, setAllSubjectAllocations] = useState<ClassroomSubjectAllocation[]>(
-    isSupabaseConfigured
-      ? []
-      : initialTeacherCourses.map((tc) => ({
-          id: tc.id,
-          classroomId: tc.classId,
-          classroomName: tc.className,
-          subjectId: tc.subjectId,
-          subjectCode: tc.code,
-          subjectName: tc.name,
-          teacherId: 't-1',
-          teacherName: 'Dr. Suresh Kumar',
-          teacherDepartment: 'Computer Science & Engineering',
-        }))
+    isSupabaseConfigured ? [] : buildDemoSubjectAllocations()
   );
+  const [teachingRequests, setTeachingRequests] = useState<TeachingAssignmentRequest[]>([]);
   const [students, setStudents] = useState<Student[]>(isSupabaseConfigured ? [] : initialStudents);
   const [userAccounts, setUserAccounts] = useState<UserAccount[]>(isSupabaseConfigured ? [] : initialUserAccounts);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(isSupabaseConfigured ? [] : initialAuditLogs);
+  const auditLogsRef = React.useRef<AuditLogItem[]>(auditLogs);
+  auditLogsRef.current = auditLogs;
+  const auditFetchSeqRef = React.useRef<number>(0);
   const [auditLogsTotalCount, setAuditLogsTotalCount] = useState<number>(
     isSupabaseConfigured ? 0 : initialAuditLogs.length
   );
@@ -416,11 +599,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [subjectConfigs, setSubjectConfigs] = useState<SubjectAssessmentConfig[]>(isSupabaseConfigured ? [] : initialSubjectAssessmentConfigs);
   const [assessmentHistory, setAssessmentHistory] = useState<AssessmentHistoryRecord[]>(isSupabaseConfigured ? [] : initialAssessmentHistory);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [timetables, setTimetables] = useState<TimetableEntry[]>(isSupabaseConfigured ? [] : initialTimetables);
+  const classroomOverridesRef = React.useRef<Map<string, { roomNumber?: string; department?: string }>>(new Map());
 
   // Sanitize any stale or legacy Academio client storage on provider mount
   useEffect(() => {
     clearAcademioLegacyStorage();
   }, []);
+
+  // Keep teacherCourses strictly synchronized with accepted allocations in both Live & Demo modes
+  useEffect(() => {
+    const activeTeacherId = isSupabaseConfigured
+      ? (currentRole === 'teacher' || currentRole === 'class_teacher' ? currentUser?.id : null)
+      : (currentRole === 'class_teacher' ? 'ct-1' : currentRole === 'teacher' ? 't-1' : null);
+
+    if (!activeTeacherId) {
+      setTeacherCourses([]);
+      return;
+    }
+
+    const nextCourses: TeacherCourse[] = allSubjectAllocations
+      .filter((a) => a.teacherId === activeTeacherId && a.status === 'accepted')
+      .map((a) => {
+        const cls = classes.find((c) => c.id === a.classroomId);
+        const sub = subjects.find((s) => s.id === a.subjectId);
+        const isLab =
+          sub?.type === 'Lab' ||
+          a.subjectCode.toUpperCase().includes('L') ||
+          a.subjectName.toLowerCase().includes('lab');
+        const count = students.filter((s) => s.classId === a.classroomId).length || cls?.totalStudents || 0;
+        return {
+          id: `${a.classroomId}_${a.subjectId}`,
+          subjectId: a.subjectId,
+          code: a.subjectCode,
+          name: a.subjectName,
+          classId: a.classroomId,
+          className: cls?.name || a.classroomName || 'Class Section',
+          semester: cls?.semester,
+          section: cls?.section,
+          credits: sub?.credits ?? (isLab ? 2 : 4),
+          studentsCount: count,
+          type: isLab ? 'Lab' : 'Theory',
+        };
+      });
+    setTeacherCourses(nextCourses);
+  }, [isSupabaseConfigured, currentRole, currentUser?.id, allSubjectAllocations, classes, subjects, students]);
 
   const showToast = useCallback((message: string, type: 'success' | 'info' | 'warning' | 'error' = 'success') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -468,11 +691,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isSupabaseConfigured) return;
 
     // Do NOT make protected database requests without an authenticated session
+    let sessionUserId: string | undefined;
+    let sessionUserEmail: string | undefined;
     try {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session?.user) {
         return;
       }
+      sessionUserId = session.user.id;
+      sessionUserEmail = session.user.email;
     } catch {
       return;
     }
@@ -497,9 +724,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const { data: dbCTAs, error: ctaError } = await listClassTeacherAssignments();
       if (ctaError) console.warn('[Academio] Class teacher assignments notice:', ctaError);
 
-      // 5. Fetch Subject Teacher Assignments
-      const { data: dbSTAs, error: staError } = await listAllSubjectTeacherAssignments();
+      // 5. Fetch Subject Teacher Assignments (accepted allocations only) & Teaching Requests (history)
+      const [{ data: dbSTAs, error: staError }, { data: dbTeachingRequests, error: trError }] = await Promise.all([
+        listAllSubjectTeacherAssignments(),
+        listTeachingRequests(),
+      ]);
       if (staError) console.warn('[Academio] Subject teacher assignments notice:', staError);
+      if (trError) console.warn('[Academio] Teaching assignment requests notice:', trError);
 
       // 6. Fetch Student Enrollments
       const { data: dbEnrollments, error: enrError } = await listAllEnrollments();
@@ -513,13 +744,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const { data: dbAuditResult, error: auditError } = await listAuditLogs({ page: 1, pageSize: 50 });
       if (auditError) console.warn('[Academio] Audit logs notice:', auditError);
 
-      // 9. Fetch Institutional Academic Configuration
+      // 9. Fetch Institutional Academic Configuration & Per-Subject Configs
       const { data: dbConfig, error: configError } = await fetchAcademicConfig();
       if (configError) {
         console.warn('[Academio] Academic config fetch notice:', configError);
       } else if (dbConfig) {
         setAcademicConfig(dbAcademicConfigToFrontend(dbConfig));
       }
+
+      const { data: dbSubjectConfigs } = await listSubjectAssessmentConfigs();
 
       // 10. Fetch Announcements & Circulars
       setAnnouncementsLoading(true);
@@ -544,11 +777,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setAssignmentsLoading(false);
 
+      // 12. Fetch Authorized Weekly Timetables (RLS-scoped per role & classroom)
+      const { data: dbTimetables, error: ttError } = await listTimetables();
+      if (ttError) console.warn('[Academio] Timetables fetch notice:', ttError);
+
       const rawClasses = dbClasses || [];
       const rawSubjects = dbSubjects || [];
       const rawProfiles = dbProfiles || [];
       const rawCTAs = dbCTAs || [];
       const rawSTAs = dbSTAs || [];
+      const rawTeachingRequests = dbTeachingRequests || [];
       const rawEnrollments = dbEnrollments || [];
 
       // Build relational lookup maps
@@ -575,46 +813,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const subjectMap = new Map<string, (typeof rawSubjects)[0]>();
       rawSubjects.forEach((s) => subjectMap.set(s.id, s));
 
+      if (dbSubjectConfigs && dbSubjectConfigs.length > 0) {
+        const baselineTemplate = initialSubjectAssessmentConfigs[0];
+        const mappedSubjectConfigs: SubjectAssessmentConfig[] = dbSubjectConfigs.map((row) => {
+          const sub = subjectMap.get(row.subject_id);
+          const cls = classMap.get(row.classroom_id);
+          return {
+            ...baselineTemplate,
+            id: row.id,
+            subjectCode: row.subject_code || sub?.code || '',
+            subjectName: sub?.name || row.subject_code,
+            classId: row.classroom_id,
+            className: cls?.name || '',
+            department: baselineTemplate.department,
+            iaTestCount: row.ia_test_count,
+            iaMaxMarks: row.ia_max_marks,
+            assignmentCount: row.assignment_count,
+            assignmentMaxMarks: row.assignment_max_marks,
+            passingMarksPercent: row.passing_marks_percent,
+            attendanceShortageThreshold: row.attendance_shortage_threshold,
+            isMarksLocked: row.is_marks_locked,
+            lastUpdated: row.updated_at ? row.updated_at.slice(0, 16).replace('T', ' ') : undefined,
+          };
+        });
+        setSubjectConfigs(mappedSubjectConfigs);
+      }
+
+      const activeUserId = currentUser?.id || sessionUserId;
+      const activeUserEmail = currentUser?.email || sessionUserEmail;
+      const activeProfile = currentUser?.profile || (activeUserId ? profileMap.get(activeUserId) : undefined);
+
       // 1. Classes with real teacher names and student enrollment counts
       const mappedClasses: ClassSection[] = rawClasses.map((c) => {
         const teacherId = ctaMap.get(c.id) || '';
         const teacherProfile = teacherId ? profileMap.get(teacherId) : undefined;
         const totalStudents = enrollmentCountMap.get(c.id) || 0;
+        const override = classroomOverridesRef.current.get(c.id);
+        const resolvedDepartment =
+          override?.department ||
+          (teacherProfile?.department && teacherProfile.department !== 'Department Unassigned'
+            ? teacherProfile.department
+            : inferDepartmentFromClassroomName(c.name)) ||
+          'Department Unassigned';
         return {
           id: c.id,
-          collegeId: 'col-1',
-          collegeName: currentUser?.profile?.college || 'Institutional Campus',
+          collegeId: c.college_id || activeProfile?.college || 'col-1',
+          collegeName: activeProfile?.college || 'Institutional Campus',
           name: c.name,
           semester: Number(c.semester) || 0,
-          department: teacherProfile?.department || 'Department Unassigned',
+          department: resolvedDepartment,
           section: c.section,
           totalStudents,
           classTeacherId: teacherId,
           classTeacherName: teacherProfile ? teacherProfile.display_name : 'Unassigned',
-          roomNumber: `Room-${c.section}`,
+          roomNumber: override?.roomNumber || `Room-${c.section}`,
           academicYear: c.academic_year,
         };
       });
       setClasses(mappedClasses);
 
       // Determine assigned classroom for current user (if Class Teacher)
-      const userAssignedClassId = currentUser?.id ? teacherCtaMap.get(currentUser.id) : undefined;
+      const userAssignedClassId = activeUserId ? teacherCtaMap.get(activeUserId) : undefined;
       const targetClassId = userAssignedClassId || (rawClasses[0] ? rawClasses[0].id : undefined);
-      const callerRole = currentUser?.role || rawProfiles.find((p) => p.id === currentUser?.id)?.role;
+      const callerRole = currentUser?.role || (activeUserId ? profileMap.get(activeUserId)?.role : undefined);
       const isAdmin = callerRole === 'admin';
 
-      // Fetch Attendance Records and IA Marks
+      // Fetch Attendance Records, IA Marks, and Admin User Emails
       let rawAttendance: any[] = [];
       let rawIAMarks: any[] = [];
+      const emailMap = new Map<string, string>();
       if (isAdmin) {
-        // Admin view: fetch metrics across ALL classrooms
+        // Admin view: fetch metrics across ALL classrooms + auth emails
         try {
-          const [attRes, iaRes] = await Promise.all([
+          const [attRes, iaRes, emailRes] = await Promise.all([
             listClassroomAttendance(),
-            listClassroomIAMarks()
+            listClassroomIAMarks(),
+            adminListUserEmails().catch(() => ({ data: null, error: 'rpc_unavailable' }))
           ]);
           if (attRes.data) rawAttendance = attRes.data;
           if (iaRes.data) rawIAMarks = iaRes.data;
+          if (emailRes.data) {
+            emailRes.data.forEach((row) => {
+              if (row.id && row.email) emailMap.set(row.id, row.email);
+            });
+          }
         } catch (err) {
           console.warn('[Academio] Global admin metrics notice:', err);
         }
@@ -631,9 +913,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      // 2. Subjects mapped with real course teacher allocations
+      // 2. Subjects mapped with real course teacher allocations (accepted only; table contains accepted rows)
+      const activeSTAs = rawSTAs;
       const classSubjectTeacherMap = new Map<string, string>(); // `${classroom_id}_${subject_id}` -> teacher_id
-      rawSTAs.forEach((sta) => {
+      activeSTAs.forEach((sta) => {
         classSubjectTeacherMap.set(`${sta.classroom_id}_${sta.subject_id}`, sta.teacher_id);
       });
 
@@ -644,7 +927,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           assignedTeacherId = classSubjectTeacherMap.get(`${targetClassId}_${s.id}`);
         }
         if (!assignedTeacherId) {
-          const sta = rawSTAs.find((a) => a.subject_id === s.id);
+          const sta = activeSTAs.find((a) => a.subject_id === s.id);
           if (sta) assignedTeacherId = sta.teacher_id;
         }
         if (assignedTeacherId) {
@@ -658,13 +941,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setSubjects(mappedSubjects);
 
-      // Build institutional subject allocations across all classrooms
+      if (!ttError && dbTimetables) {
+        const mappedTimetables: TimetableEntry[] = dbTimetables.map((row) => {
+          const cls = classMap.get(row.classroom_id);
+          const sub = subjectMap.get(row.subject_id);
+          const tch = row.teacher_id ? profileMap.get(row.teacher_id) : undefined;
+          return timetableRowToEntry(row, {
+            classroomName: cls?.name,
+            subjectCode: sub?.code,
+            subjectName: sub?.name,
+            teacherName: row.teacher_id ? (tch?.display_name || 'Assigned Faculty') : 'Unassigned',
+          });
+        });
+        setTimetables(mappedTimetables);
+      }
+
+      // Build teaching assignment request history from subject_teacher_assignment_requests
+      const mappedRequests: TeachingAssignmentRequest[] = rawTeachingRequests.map((req) => {
+        const sub = subjectMap.get(req.subject_id);
+        const cls = classMap.get(req.classroom_id);
+        const teacher = profileMap.get(req.teacher_id);
+        return {
+          id: req.id,
+          classroomId: req.classroom_id,
+          classroomName: cls?.name || 'Class Section',
+          subjectId: req.subject_id,
+          subjectCode: sub?.code || 'COURSE',
+          subjectName: sub?.name || 'Subject',
+          teacherId: req.teacher_id,
+          teacherName: teacher?.display_name || 'Assigned Teacher',
+          teacherDepartment: teacher?.department || undefined,
+          status: req.status,
+          requestedBy: req.requested_by || undefined,
+          requestedAt: req.requested_at,
+          respondedAt: req.responded_at || undefined,
+          responseNote: req.response_note || undefined,
+        };
+      });
+      setTeachingRequests(mappedRequests);
+
+      // Build active accepted institutional subject allocations from subject_teacher_assignments
       const mappedAllocations: ClassroomSubjectAllocation[] = rawSTAs.map((sta) => {
         const sub = subjectMap.get(sta.subject_id);
         const cls = classMap.get(sta.classroom_id);
         const teacher = profileMap.get(sta.teacher_id);
+        const acceptedReq = mappedRequests.find(
+          (r) =>
+            r.classroomId === sta.classroom_id &&
+            r.subjectId === sta.subject_id &&
+            r.teacherId === sta.teacher_id &&
+            r.status === 'accepted'
+        );
         return {
-          id: `${sta.classroom_id}_${sta.subject_id}`,
+          id: `${sta.classroom_id}_${sta.subject_id}_${sta.teacher_id}`,
           classroomId: sta.classroom_id,
           classroomName: cls?.name || 'Class Section',
           subjectId: sta.subject_id,
@@ -672,8 +1001,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           subjectName: sub?.name || 'Subject',
           teacherId: sta.teacher_id,
           teacherName: teacher?.display_name || 'Assigned Teacher',
-          teacherDepartment: teacher?.department,
+          teacherDepartment: teacher?.department || undefined,
           assignedAt: sta.assigned_at,
+          status: 'accepted',
+          requestedBy: acceptedReq?.requestedBy,
+          requestedAt: acceptedReq?.requestedAt,
+          respondedAt: acceptedReq?.respondedAt,
+          responseNote: acceptedReq?.responseNote,
         };
       });
       setAllSubjectAllocations(mappedAllocations);
@@ -681,8 +1015,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 3. User Accounts (1:1 with Supabase public.profiles)
       const mappedUserAccounts: UserAccount[] = rawProfiles.map((p) => {
         const acc = profileToUserAccount(p);
-        if (currentUser?.id === p.id && currentUser.email) {
-          acc.email = currentUser.email;
+        const mappedEmail = emailMap.get(p.id);
+        if (mappedEmail) {
+          acc.email = mappedEmail;
+        }
+        if (activeUserId === p.id && activeUserEmail) {
+          acc.email = activeUserEmail;
         }
         const assignedClassId = teacherCtaMap.get(p.id);
         if (assignedClassId) {
@@ -727,8 +1065,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             totalIATestsTaken: stuTestsTaken,
           }
         );
-        if (currentUser?.id === p.id && currentUser.email) {
-          student.email = currentUser.email;
+        const resolvedEmail = emailMap.get(p.id) || (activeUserId === p.id ? activeUserEmail : '') || '';
+        if (resolvedEmail) {
+          student.email = resolvedEmail;
         }
         return student;
       });
@@ -743,7 +1082,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return {
           id: p.id,
           name: p.display_name,
-          email: currentUser?.id === p.id ? currentUser.email || '' : '',
+          email: activeUserId === p.id ? activeUserEmail || '' : '',
           phone: p.phone || '',
           collegeId: 'col-1',
           collegeName: p.college || 'Institutional Campus',
@@ -760,7 +1099,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 6. Subject Teachers (filtered from profiles where role === 'subject_teacher')
       const stProfiles = rawProfiles.filter((p) => p.role === 'subject_teacher');
       const teacherStaMap = new Map<string, { code: string; name: string; classId: string; className: string }[]>();
-      rawSTAs.forEach((sta) => {
+      activeSTAs.forEach((sta) => {
         const sub = subjectMap.get(sta.subject_id);
         const cls = classMap.get(sta.classroom_id);
         if (sub) {
@@ -788,9 +1127,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
       setSubjectTeachers(mappedSubjectTeachers);
 
-      // Scoped courses for logged-in Subject Teacher
-      if (currentUser?.id) {
-        const mySTAs = rawSTAs.filter((sta) => sta.teacher_id === currentUser.id);
+      // Scoped courses for logged-in Subject Teacher / dual-role Class Teacher (accepted assignments ONLY)
+      if (activeUserId) {
+        const mySTAs = activeSTAs.filter((sta) => sta.teacher_id === activeUserId);
         const resolvedCourses: TeacherCourse[] = mySTAs.map((sta) => {
           const sub = subjectMap.get(sta.subject_id);
           const cls = classMap.get(sta.classroom_id);
@@ -850,16 +1189,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('[Academio] Notifications fetch notice:', notifError);
         setNotificationsError(notifError);
       } else if (dbNotifications) {
-        setNotifications(
-          dbNotifications.map((row) =>
-            notificationRowToNotification(
-              row,
-              row.classroom_id ? classMap.get(row.classroom_id)?.name : undefined,
-              row.subject_id ? subjectMap.get(row.subject_id)?.name : undefined
-            )
+        const mappedNotifs = dbNotifications.map((row) =>
+          notificationRowToNotification(
+            row,
+            row.classroom_id ? classMap.get(row.classroom_id)?.name : undefined,
+            row.subject_id ? subjectMap.get(row.subject_id)?.name : undefined
           )
         );
+        setNotifications(mappedNotifs);
         setNotificationsError(null);
+
+        // Derive persistent academic alerts from notifications table
+        const alertTypes = new Set([
+          'attendance_warning',
+          'attendance_critical',
+          'ia_warning',
+          'ia_decline',
+          'assignment_overdue',
+        ]);
+        const mappedAlerts: AcademicAlert[] = dbNotifications
+          .filter((row) => alertTypes.has(row.type))
+          .map((row) => {
+            const cls = row.classroom_id ? classMap.get(row.classroom_id) : undefined;
+            const sub = row.subject_id ? subjectMap.get(row.subject_id) : undefined;
+            const stu = row.related_record_id ? profileMap.get(row.related_record_id) : undefined;
+            const mappedType: AcademicAlert['type'] =
+              row.type === 'attendance_critical'
+                ? 'attendance_critical'
+                : row.type === 'attendance_warning'
+                  ? 'attendance_warning'
+                  : row.type === 'assignment_overdue'
+                    ? 'overdue_assignment'
+                    : 'ia_decline';
+            const mappedSeverity: AcademicAlert['severity'] =
+              row.severity === 'critical'
+                ? 'critical'
+                : row.severity === 'high'
+                  ? 'high'
+                  : row.severity === 'low'
+                    ? 'low'
+                    : 'medium';
+            return {
+              id: row.id,
+              studentId: row.related_record_id || row.recipient_id,
+              studentUsn: stu?.usn || '',
+              studentName: stu?.display_name || 'Student',
+              collegeId: row.college_id || 'col-1',
+              classId: row.classroom_id || '',
+              className: cls?.name || 'Classroom',
+              subjectCode: sub?.code,
+              subjectName: sub?.name,
+              type: mappedType,
+              severity: mappedSeverity,
+              title: row.title,
+              reason: row.message,
+              thresholdValue: 75,
+              currentValue: 0,
+              recommendedAction: 'Review student record and follow up',
+              status: row.is_read ? 'resolved' : 'open',
+              date: row.created_at ? row.created_at.slice(0, 10) : '',
+            };
+          });
+        setAlerts(mappedAlerts);
       }
       setNotificationsLoading(false);
     } catch (err) {
@@ -900,56 +1291,131 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setProfileError(null);
 
       try {
-        // 1. Check for auth callback parameters in URL (PKCE code or OTP error or recovery token)
+        // 1. Check for auth callback parameters in URL (PKCE code, token_hash, implicit hash tokens, or error)
         if (typeof window !== 'undefined') {
           const url = new URL(window.location.href);
           const code = url.searchParams.get('code');
+          const tokenHash = url.searchParams.get('token_hash');
           const type = url.searchParams.get('type');
           const searchErrorCode = url.searchParams.get('error_code') || url.searchParams.get('error');
           const searchErrorDesc = url.searchParams.get('error_description');
 
           const hashParams = new URLSearchParams(window.location.hash.substring(1));
           const hashType = hashParams.get('type');
+          const hashAccessToken = hashParams.get('access_token');
+          const hashRefreshToken = hashParams.get('refresh_token');
           const hashErrorCode = hashParams.get('error_code') || hashParams.get('error');
           const hashErrorDesc = hashParams.get('error_description');
 
+          const callbackType = type || hashType;
           const errorCode = searchErrorCode || hashErrorCode;
           const errorDesc = searchErrorDesc || hashErrorDesc;
 
-          if (type === 'recovery' || hashType === 'recovery') {
-            setIsPasswordRecovery(true);
-            showToast('Password recovery session initiated. Please set a new password.', 'info');
-          }
-
           if (errorCode) {
-            console.warn('[Academio Auth] Callback error detected:', { errorCode, errorDesc });
-            if (
+            console.warn('[Academio Auth] Callback error detected:', { errorCode });
+            const isExpiredOrUsed =
               errorCode === 'otp_expired' ||
+              errorCode === 'access_denied' ||
               errorDesc?.toLowerCase().includes('expired') ||
-              errorDesc?.toLowerCase().includes('invalid')
-            ) {
-              showToast(
-                'Email confirmation or password reset link has expired or has already been used. Please request a new link.',
-                'error'
-              );
-            } else {
-              showToast(`Authentication notice: ${errorDesc || errorCode}`, 'warning');
+              errorDesc?.toLowerCase().includes('invalid') ||
+              errorDesc?.toLowerCase().includes('already');
+            const friendlyErr = isExpiredOrUsed
+              ? 'This invitation or password reset link has expired, is invalid, or has already been used. Please request a new link.'
+              : `Authentication link error: ${errorDesc || errorCode}`;
+            if (isMounted) {
+              setAuthCallbackError(friendlyErr);
             }
-            window.history.replaceState({}, document.title, window.location.pathname);
+            showToast(friendlyErr, 'error');
+            window.history.replaceState({}, document.title, '/');
+          } else if (
+            tokenHash &&
+            (callbackType === 'invite' ||
+              callbackType === 'recovery' ||
+              callbackType === 'signup' ||
+              callbackType === 'magiclink' ||
+              callbackType === 'email')
+          ) {
+            const verifyRes = await verifyAuthTokenHash(tokenHash, callbackType);
+            window.history.replaceState({}, document.title, '/');
+            if (verifyRes.error) {
+              if (isMounted) setAuthCallbackError(verifyRes.error);
+              showToast(verifyRes.error, 'error');
+            } else if (callbackType === 'invite' || callbackType === 'recovery') {
+              if (isMounted) {
+                setAuthCallbackError(null);
+                setIsPasswordRecovery(true);
+                setPasswordSetupMode(callbackType);
+              }
+              showToast(
+                callbackType === 'invite'
+                  ? 'Invitation verified! Please set your password to activate your faculty account.'
+                  : 'Password recovery session initiated. Please set a new password.',
+                'info'
+              );
+            }
           } else if (code) {
             try {
               console.info('[Academio Auth] Exchanging authorization code for session...');
               const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
-              window.history.replaceState({}, document.title, window.location.pathname);
+              window.history.replaceState({}, document.title, '/');
               if (exchangeError) {
                 console.warn('[Academio Auth] Code exchange notice:', exchangeError.message);
-                showToast('Authentication link could not be verified. It may have already been used or expired.', 'warning');
+                const msg =
+                  'This invitation or password reset link could not be verified. It may have expired or already been used.';
+                if (isMounted) setAuthCallbackError(msg);
+                showToast(msg, 'error');
+              } else if (callbackType === 'invite' || callbackType === 'recovery') {
+                if (isMounted) {
+                  setAuthCallbackError(null);
+                  setIsPasswordRecovery(true);
+                  setPasswordSetupMode(callbackType);
+                }
+                showToast(
+                  callbackType === 'invite'
+                    ? 'Invitation verified! Please set your password to activate your faculty account.'
+                    : 'Password recovery session verified. Please set your new password.',
+                  'info'
+                );
               } else {
                 showToast('Session verified successfully! Welcome to Academio.', 'success');
               }
             } catch (e) {
               console.warn('[Academio Auth] Exception during code exchange:', e);
-              window.history.replaceState({}, document.title, window.location.pathname);
+              window.history.replaceState({}, document.title, '/');
+            }
+          } else if (hashAccessToken && hashRefreshToken) {
+            // Implicit hash callback (e.g. inviteUserByEmail or resetPasswordForEmail)
+            const { data: currentSessData } = await supabase.auth.getSession();
+            if (!currentSessData.session) {
+              const { error: setSessErr } = await supabase.auth.setSession({
+                access_token: hashAccessToken,
+                refresh_token: hashRefreshToken,
+              });
+              if (setSessErr) {
+                const msg =
+                  'This invitation or password reset link has expired or is invalid. Please request a new link.';
+                if (isMounted) setAuthCallbackError(msg);
+                showToast(msg, 'error');
+              }
+            }
+            window.history.replaceState({}, document.title, '/');
+            if (callbackType === 'invite' || callbackType === 'recovery') {
+              if (isMounted) {
+                setAuthCallbackError(null);
+                setIsPasswordRecovery(true);
+                setPasswordSetupMode(callbackType);
+              }
+              showToast(
+                callbackType === 'invite'
+                  ? 'Invitation accepted! Please set a password for your Academio account.'
+                  : 'Password recovery session initiated. Please set a new password.',
+                'info'
+              );
+            }
+          } else if (callbackType === 'invite' || callbackType === 'recovery') {
+            if (isMounted) {
+              setIsPasswordRecovery(true);
+              setPasswordSetupMode(callbackType);
             }
           }
         }
@@ -999,7 +1465,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const resolvedRole = dbRoleToFrontend(profile.role);
         setCurrentRoleState(resolvedRole);
 
-        if (profile.status === 'active') {
+        if (profile.status === 'active' && !profile.must_change_password) {
           await refreshData();
         }
       } catch (err) {
@@ -1021,6 +1487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
+        setPasswordSetupMode((prev) => prev || 'recovery');
         showToast('Password recovery session verified. Please enter your new password.', 'info');
       }
 
@@ -1037,7 +1504,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setProfileError(null);
         const resolvedRole = dbRoleToFrontend(user.profile.role);
         setCurrentRoleState(resolvedRole);
-        if (user.profile.status === 'active') {
+        if (user.profile.status === 'active' && !user.profile.must_change_password) {
           await refreshData();
         }
       } else {
@@ -1047,7 +1514,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setCurrentUser(user);
           setProfileError(null);
           setCurrentRoleState(dbRoleToFrontend(profile.role));
-          if (profile.status === 'active') {
+          if (profile.status === 'active' && !profile.must_change_password) {
             await refreshData();
           }
         } else {
@@ -1079,11 +1546,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const lower = cleanEmail.toLowerCase();
       let role: UserRole = 'student';
       // Safe, explicit role matching without loose substring auto-promotion
-      if (lower === 'admin@academio.edu' || lower === 'admin@rvce.edu.in' || lower === 'rehan@academio.edu') {
+      if (lower === 'admin@academio.edu' || lower === 'admin@jcet.edu.in' || lower === 'rehan@academio.edu') {
         role = 'admin';
-      } else if (lower.startsWith('class.') || lower.includes('classteacher') || lower === 'srinivas.k@rvce.edu.in') {
+      } else if (lower.startsWith('class.') || lower.includes('classteacher') || lower === 'srinivas.k@jcet.edu.in') {
         role = 'class_teacher';
-      } else if (lower.startsWith('teacher.') || lower === 'ananya.sharma@rvce.edu.in' || lower === 'teacher@academio.edu') {
+      } else if (lower.startsWith('teacher.') || lower === 'ananya.sharma@jcet.edu.in' || lower === 'teacher@academio.edu') {
         role = 'teacher';
       } else {
         role = 'student';
@@ -1150,8 +1617,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentRoleState(mappedRole);
       setCurrentPage('dashboard');
 
+      if (data.profile.must_change_password === true) {
+        setIsAuthLoading(false);
+        return { success: true };
+      }
+
       showToast(`Welcome back, ${data.profile.display_name || cleanEmail}!`, 'success');
-      await refreshData();
+      if (data.profile.status === 'active') {
+        await refreshData();
+      }
       setIsAuthLoading(false);
       return { success: true };
     } catch (err) {
@@ -1204,7 +1678,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentRoleState(studentRole);
       setCurrentPage('dashboard');
 
-      const generatedUsn = identifier.trim() || `1RV22CS${Math.floor(100 + Math.random() * 900)}`;
+      const generatedUsn = identifier.trim() || `2JH22CS${Math.floor(100 + Math.random() * 900)}`;
 
       const newUser: UserAccount = {
         id: `usr-${Date.now()}`,
@@ -1227,7 +1701,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         email: cleanEmail,
         phone: extra?.phone?.trim() || '',
         collegeId: selectedCollegeId || 'col-1',
-        collegeName: extra?.college?.trim() || colleges.find((c) => c.id === selectedCollegeId)?.name || 'RV College of Engineering',
+        collegeName: extra?.college?.trim() || colleges.find((c) => c.id === selectedCollegeId)?.name || 'Jain College of Engineering and Technology, Hubli',
         classId: 'cls-1',
         className: extra?.section ? `CSE-5${extra.section}` : 'CSE-5A',
         semester: extra?.semester || 5,
@@ -1299,27 +1773,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = async () => {
     clearAcademioLegacyStorage();
     setIsPasswordRecovery(false);
+    setPasswordSetupMode(null);
+    setAuthCallbackError(null);
     if (isSupabaseConfigured) {
       await supabaseSignOut({ scope: 'local' });
       setCurrentRoleState('student');
       setTeacherCourses([]);
       setAllSubjectAllocations([]);
+      setTeachingRequests([]);
     } else {
       setCurrentRoleState('student');
-      setTeacherCourses(initialTeacherCourses);
-      setAllSubjectAllocations(
-        initialTeacherCourses.map((tc) => ({
-          id: tc.id,
-          classroomId: tc.classId,
-          classroomName: tc.className,
-          subjectId: tc.subjectId,
-          subjectCode: tc.code,
-          subjectName: tc.name,
-          teacherId: 't-1',
-          teacherName: 'Dr. Suresh Kumar',
-          teacherDepartment: 'Computer Science & Engineering',
-        }))
-      );
+      setTeacherCourses([]);
+      setTeachingRequests([]);
+      setAllSubjectAllocations(buildDemoSubjectAllocations());
     }
     setAcademicConfig(initialAcademicConfig);
     setCurrentUser(null);
@@ -1367,6 +1833,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, error: error || 'Failed to update password.', errorDetails };
     }
     setIsPasswordRecovery(false);
+    setPasswordSetupMode(null);
+    setAuthCallbackError(null);
     setCurrentUser(data);
     if (data.profile) {
       setCurrentRoleState(dbRoleToFrontend(data.profile.role));
@@ -1429,48 +1897,108 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const addStudent = async (s: Omit<Student, 'id'>) => {
+  const addStudent = async (s: Omit<Student, 'id'> & { password?: string }): Promise<boolean> => {
+    const cleanEmail = s.email.trim();
+    const cleanName = s.name.trim();
+    const cleanUsn = s.usn.trim().toUpperCase();
+    const cleanPhone = s.phone?.trim() || null;
+    const cleanBranch = s.branch?.trim() || 'Computer Science & Engineering (CSE)';
+
     if (isSupabaseConfigured) {
-      const matched = userAccounts.find(
-        (u) =>
-          (s.usn && u.identifier && u.identifier.toLowerCase() === s.usn.toLowerCase()) ||
-          (s.email && u.email && u.email.toLowerCase() === s.email.toLowerCase())
-      );
-      if (matched && s.classId) {
-        const { error } = await supabaseAddEnrollment(s.classId, matched.id);
-        if (error) {
-          showToast(`Failed to enroll student in Supabase: ${error}`, 'error');
-          return;
+      if (s.password) {
+        const res = await adminProvisionUser({
+          email: cleanEmail,
+          name: cleanName,
+          role: 'student',
+          department: cleanBranch,
+          phone: cleanPhone,
+          identifier: cleanUsn || null,
+          assignedClassId: s.classId || null,
+          password: s.password,
+        });
+        if (res.error) {
+          showToast(res.error, 'error');
+          return false;
         }
         await refreshData();
-        showToast(`Enrolled student ${s.name} (${s.usn}) in Supabase`, 'success');
-        return;
+        showToast(`Student ${cleanName} (${cleanUsn}) created and enrolled in Supabase`, 'success');
+        addAuditLog('Student Account Created', `${cleanName} (${cleanUsn})`, `Created & enrolled in ${s.className}`, 'success');
+        return true;
+      }
+
+      const matched = userAccounts.find(
+        (u) =>
+          (cleanUsn && u.identifier && u.identifier.toLowerCase() === cleanUsn.toLowerCase()) ||
+          (cleanEmail && u.email && u.email.toLowerCase() === cleanEmail.toLowerCase())
+      );
+      if (matched && s.classId) {
+        const { error } = await supabaseEnrollStudentInClassroom(s.classId, matched.id);
+        if (error) {
+          showToast(`Failed to enroll student in Supabase: ${error}`, 'error');
+          return false;
+        }
+        await refreshData();
+        showToast(`Enrolled student ${cleanName} (${cleanUsn}) in Supabase`, 'success');
+        return true;
       } else if (!matched) {
-        showToast(`Student must first register an account with USN (${s.usn}) before being enrolled`, 'warning');
-        return;
+        showToast('Please provide a temporary password to create a new student account, or enroll an existing self-registered student.', 'warning');
+        return false;
       }
     }
 
+    const { password: _ignoredStudentPw, ...studentRecord } = s;
+    const matchedClass = classes.find((c) => c.id === s.classId);
+    const derivedMentor =
+      matchedClass?.classTeacherName && matchedClass.classTeacherName !== 'Unassigned'
+        ? matchedClass.classTeacherName
+        : s.mentorName || '';
     const newStuId = `stu-${Date.now()}`;
-    const newStu: Student = { ...s, id: newStuId };
+    const newStu: Student = {
+      ...studentRecord,
+      id: newStuId,
+      name: cleanName,
+      email: cleanEmail,
+      usn: cleanUsn,
+      phone: cleanPhone || '',
+      branch: cleanBranch,
+      status: 'active',
+      mentorName: derivedMentor,
+    };
     setStudents((prev) => [newStu, ...prev]);
     const newUser: UserAccount = {
       id: `usr-${newStuId}`,
-      name: s.name,
-      email: s.email,
-      identifier: s.usn,
+      name: cleanName,
+      email: cleanEmail,
+      identifier: cleanUsn,
       role: 'student',
-      department: s.branch || 'Computer Science & Engineering',
-      status: s.status,
+      department: cleanBranch,
+      status: 'active',
       assignedClass: s.className,
       assignedClassId: s.classId,
-      phone: s.phone,
+      phone: cleanPhone || '',
       lastLogin: 'Never logged in',
       createdAt: new Date().toISOString().split('T')[0]
     };
     setUserAccounts((prev) => [newUser, ...prev]);
-    showToast(`Student ${s.name} (${s.usn}) enrolled`, 'success');
-    addAuditLog('Student Account Created', `${s.name} (${s.usn})`, `Enrolled student in ${s.className}`, 'success');
+    showToast(`Student ${cleanName} (${cleanUsn}) enrolled`, 'success');
+    addAuditLog('Student Account Created', `${cleanName} (${cleanUsn})`, `Enrolled student in ${s.className}`, 'success');
+    return true;
+  };
+
+  const enrollExistingStudent = async (classroomId: string, studentId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await supabaseEnrollStudentInClassroom(classroomId, studentId);
+      if (error) {
+        showToast(error, 'error');
+        return false;
+      }
+      await refreshData();
+      showToast('Existing student enrolled into classroom successfully', 'success');
+      addAuditLog('Student Enrolled', `Student ID: ${studentId.slice(0, 8)}`, `Enrolled into classroom ${classroomId.slice(0, 8)}`, 'success');
+      return true;
+    }
+    showToast('Student enrolled into classroom (Demo Mode)', 'success');
+    return true;
   };
 
   const updateStudent = async (s: Student) => {
@@ -1545,27 +2073,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    setStudents((prev) => prev.map((item) => (item.id === s.id ? s : item)));
+    // Demo Mode: match Live Mode role boundaries (Class Teacher updates only name & phone)
+    const isCoordinator = currentRole === 'class_teacher';
+    setStudents((prev) =>
+      prev.map((item) =>
+        item.id === s.id
+          ? isCoordinator
+            ? { ...item, name: s.name.trim(), phone: s.phone }
+            : s
+          : item
+      )
+    );
     setUserAccounts((prev) =>
       prev.map((u) => {
         if (u.identifier === s.usn || u.email === s.email || u.id === `usr-${s.id}`) {
-          return {
-            ...u,
-            name: s.name,
-            email: s.email,
-            identifier: s.usn,
-            department: s.branch || u.department,
-            status: s.status,
-            assignedClass: s.className,
-            assignedClassId: s.classId,
-            phone: s.phone
-          };
+          return isCoordinator
+            ? { ...u, name: s.name.trim(), phone: s.phone }
+            : {
+                ...u,
+                name: s.name,
+                email: s.email,
+                identifier: s.usn,
+                department: s.branch || u.department,
+                status: s.status,
+                assignedClass: s.className,
+                assignedClassId: s.classId,
+                phone: s.phone
+              };
         }
         return u;
       })
     );
-    showToast(`Student profile for ${s.name} updated`, 'success');
-    addAuditLog('Student Profile Updated', `${s.name} (${s.usn})`, `Updated academic and personal details`, 'info');
+    showToast(
+      isCoordinator ? `Student contact details for ${s.name} updated` : `Student profile for ${s.name} updated`,
+      'success'
+    );
+    addAuditLog(
+      isCoordinator ? 'Student Contact Updated' : 'Student Profile Updated',
+      `${s.name} (${s.usn})`,
+      isCoordinator ? 'Class Teacher updated student contact information' : 'Updated academic and personal details',
+      'info'
+    );
   };
 
   const deleteStudent = async (id: string) => {
@@ -1612,7 +2160,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addClassTeacher = async (t: Omit<ClassTeacher, 'id'>) => {
+  const addClassTeacher = async (
+    t: Omit<ClassTeacher, 'id'> & { password?: string; subjectIds?: string[] }
+  ): Promise<boolean> => {
     if (isSupabaseConfigured) {
       const res = await adminProvisionUser({
         email: t.email,
@@ -1620,28 +2170,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         role: 'class_teacher',
         department: t.department || 'Computer Science & Engineering',
         phone: t.phone || null,
+        identifier: t.identifier || null,
         assignedClassId: t.assignedClassId || null,
+        password: t.password || null,
       });
 
       if (res.error) {
         showToast(res.error, 'error');
-        return;
+        return false;
+      }
+
+      const newTeacherId = res.data?.id;
+      const targetClassId = t.assignedClassId || classes[0]?.id;
+      if (newTeacherId && targetClassId && t.subjectIds && t.subjectIds.length > 0) {
+        for (const subId of t.subjectIds) {
+          const assignRes = await supabaseAdminAssignSubjectTeacher(targetClassId, subId, newTeacherId);
+          if (assignRes.error) {
+            const fallback = await supabaseAssignSubjectTeacher(targetClassId, subId, newTeacherId);
+            if (fallback.error) {
+              console.warn('[Academio] Subject assignment notice for new Class Teacher:', fallback.error);
+            }
+          }
+        }
       }
 
       await refreshData();
-      showToast(`Class teacher ${t.name} appointed successfully`, 'success');
+      showToast(`Class teacher ${t.name} account created successfully`, 'success');
       addAuditLog('Class Teacher Appointed', `${t.name}`, `Assigned to ${t.assignedClass}`, 'success');
-      return;
+      return true;
     }
 
+    const { password: _ignoredPassword, subjectIds: demoSubjectIds, ...teacherRecord } = t;
     const newTeacherId = `ct-${Date.now()}`;
-    const newTeacher: ClassTeacher = { ...t, id: newTeacherId };
+    const newTeacher: ClassTeacher = { ...teacherRecord, id: newTeacherId };
     setClassTeachers((prev) => [...prev, newTeacher]);
     const newUser: UserAccount = {
       id: `usr-${newTeacherId}`,
       name: t.name,
       email: t.email,
-      identifier: `EMP-CT-${Date.now().toString().slice(-4)}`,
+      identifier: t.identifier || `EMP-CT-${Date.now().toString().slice(-4)}`,
       role: 'class_teacher',
       department: t.department || 'Computer Science & Engineering',
       status: t.status,
@@ -1652,79 +2219,103 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: new Date().toISOString().split('T')[0]
     };
     setUserAccounts((prev) => [newUser, ...prev]);
-    showToast(`Class teacher ${t.name} appointed`, 'success');
-    addAuditLog('Class Teacher Appointed', `${t.name}`, `Assigned to ${t.assignedClass}`, 'success');
-  };
 
-  const addSubjectTeacher = async (t: Omit<SubjectTeacher, 'id'>) => {
-    if (isSupabaseConfigured) {
-      const res = await adminProvisionUser({
-        email: t.email,
-        name: t.name,
-        role: 'subject_teacher',
-        department: t.department || 'Computer Science & Engineering',
-        phone: t.phone || null,
-      });
-
-      if (res.error) {
-        showToast(res.error, 'error');
-        return;
+    const demoClassId = t.assignedClassId || classes[0]?.id;
+    const demoClassObj = classes.find((c) => c.id === demoClassId);
+    if (demoClassId && demoSubjectIds && demoSubjectIds.length > 0) {
+      const newAllocs: ClassroomSubjectAllocation[] = demoSubjectIds
+        .map((subId): ClassroomSubjectAllocation | null => {
+          const sub = subjects.find((s) => s.id === subId);
+          if (!sub) return null;
+          return {
+            id: `${demoClassId}_${sub.id}`,
+            classroomId: demoClassId,
+            classroomName: demoClassObj?.name || t.assignedClass || 'Class Section',
+            subjectId: sub.id,
+            subjectCode: sub.code,
+            subjectName: sub.name,
+            teacherId: newUser.id,
+            teacherName: t.name,
+            teacherDepartment: t.department,
+            assignedAt: new Date().toISOString(),
+            status: 'pending' as const,
+          };
+        })
+        .filter((x): x is ClassroomSubjectAllocation => Boolean(x));
+      if (newAllocs.length > 0) {
+        setAllSubjectAllocations((prev) => [...newAllocs, ...prev]);
       }
-
-      await refreshData();
-      showToast(`Subject teacher ${t.name} registered successfully`, 'success');
-      addAuditLog('Teacher Account Created', `${t.name}`, `Registered Subject Teacher in ${t.department}`, 'success');
-      return;
     }
 
-    const newTeacherId = `t-${Date.now()}`;
-    const newTeacher: SubjectTeacher = { ...t, id: newTeacherId };
-    setSubjectTeachers((prev) => [...prev, newTeacher]);
-    const newUser: UserAccount = {
-      id: `usr-${newTeacherId}`,
-      name: t.name,
-      email: t.email,
-      identifier: `EMP-T-${Date.now().toString().slice(-4)}`,
-      role: 'teacher',
-      department: t.department || 'Computer Science & Engineering',
-      status: t.status,
-      phone: t.phone,
-      lastLogin: 'Never logged in',
-      createdAt: new Date().toISOString().split('T')[0]
-    };
-    setUserAccounts((prev) => [newUser, ...prev]);
-    showToast(`Subject teacher ${t.name} registered`, 'success');
-    addAuditLog('Teacher Account Created', `${t.name}`, `Registered Subject Teacher in ${t.department}`, 'success');
+    showToast(`Class teacher ${t.name} appointed`, 'success');
+    addAuditLog('Class Teacher Appointed', `${t.name}`, `Assigned to ${t.assignedClass}`, 'success');
+    return true;
+  };
+
+  const addSubjectTeacher = async (t: Omit<SubjectTeacher, 'id'> & { password?: string; assignedClassId?: string }): Promise<boolean> => {
+    try {
+      if (isSupabaseConfigured) {
+        const res = await adminProvisionUser({
+          email: t.email,
+          name: t.name,
+          role: 'subject_teacher',
+          department: t.department || 'Computer Science & Engineering',
+          phone: t.phone || null,
+          identifier: t.identifier || null,
+          assignedClassId: t.assignedClassId || null,
+          password: t.password || null,
+        });
+
+        if (res.error) {
+          showToast(res.error, 'error');
+          return false;
+        }
+
+        await refreshData();
+        showToast(`Subject teacher ${t.name} account created successfully`, 'success');
+        addAuditLog('Teacher Account Created', `${t.name}`, `Registered Subject Teacher in ${t.department}`, 'success');
+        return true;
+      }
+
+      const { password: _ignoredPassword, ...subjectTeacherRecord } = t;
+      const newTeacherId = `t-${Date.now()}`;
+      const newTeacher: SubjectTeacher = { ...subjectTeacherRecord, id: newTeacherId };
+      setSubjectTeachers((prev) => [...prev, newTeacher]);
+      const newUser: UserAccount = {
+        id: `usr-${newTeacherId}`,
+        name: t.name,
+        email: t.email,
+        identifier: `EMP-T-${Date.now().toString().slice(-4)}`,
+        role: 'teacher',
+        department: t.department || 'Computer Science & Engineering',
+        status: t.status,
+        phone: t.phone,
+        lastLogin: 'Never logged in',
+        createdAt: new Date().toISOString().split('T')[0]
+      };
+      setUserAccounts((prev) => [newUser, ...prev]);
+      showToast(`Subject teacher ${t.name} registered`, 'success');
+      addAuditLog('Teacher Account Created', `${t.name}`, `Registered Subject Teacher in ${t.department}`, 'success');
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to create Subject Teacher account';
+      showToast(msg, 'error');
+      return false;
+    }
   };
 
   const assignTeacherToSubject = async (subjectCode: string, classId: string, teacherName: string) => {
-    if (isSupabaseConfigured) {
-      const sub = subjects.find((s) => s.code === subjectCode);
-      const teacher = subjectTeachers.find((t) => t.name === teacherName) || userAccounts.find((u) => u.name === teacherName);
-      if (!sub || !teacher) {
-        showToast(`Could not find subject (${subjectCode}) or teacher (${teacherName}) in Supabase`, 'error');
-        return;
-      }
-      let error: string | null = null;
-      const res = await supabaseAdminAssignSubjectTeacher(classId, sub.id, teacher.id);
-      if (res.error) {
-        const fallback = await supabaseAssignSubjectTeacher(classId, sub.id, teacher.id);
-        if (fallback.error) error = fallback.error;
-      }
-      if (error) {
-        showToast(`Failed to assign subject teacher: ${error}`, 'error');
-        return;
-      }
-      await refreshData();
-      showToast(`Assigned ${teacherName} to ${subjectCode} in Supabase`, 'success');
+    const normalizedCode = subjectCode.trim().toUpperCase();
+    const sub = subjects.find((s) => s.code.toUpperCase() === normalizedCode);
+    const teacher =
+      subjectTeachers.find((t) => t.name === teacherName) ||
+      classTeachers.find((t) => t.name === teacherName) ||
+      userAccounts.find((u) => u.name === teacherName);
+    if (!sub || !teacher) {
+      showToast(`Could not find subject (${subjectCode}) or teacher (${teacherName})`, 'error');
       return;
     }
-
-    setSubjects((prev) =>
-      prev.map((s) => (s.code === subjectCode ? { ...s, assignedTeacherName: teacherName } : s))
-    );
-    showToast(`Assigned ${teacherName} to ${subjectCode}`, 'success');
-    logActivity('Faculty Allotment', 'Class Teacher', 'Class Teacher', `Assigned ${teacherName} for ${subjectCode}`);
+    await handleAdminAssignSubjectTeacher(classId, sub.id, teacher.id);
   };
 
   const createClassroom = async (params: {
@@ -1735,6 +2326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     joinCode?: string;
     classTeacherId?: string;
     department?: string;
+    roomNumber?: string;
   }): Promise<{ success: boolean; data?: any; error?: string }> => {
     const trimmedName = params.name.trim();
     const trimmedSemester = params.semester.trim();
@@ -1762,6 +2354,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: res.error };
       }
 
+      if (res.data?.id && (params.roomNumber || params.department)) {
+        classroomOverridesRef.current.set(res.data.id, {
+          roomNumber: params.roomNumber,
+          department: params.department,
+        });
+      }
       addAuditLog(
         'Classroom Created',
         trimmedName,
@@ -1781,7 +2379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newClass: ClassSection = {
       id: newId,
       collegeId: 'col-1',
-      collegeName: 'RV College of Engineering',
+      collegeName: 'Jain College of Engineering and Technology, Hubli',
       name: trimmedName,
       semester: parseInt(trimmedSemester, 10) || 1,
       department: params.department || ct?.department || 'Computer Science & Engineering',
@@ -1789,7 +2387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       totalStudents: 0,
       classTeacherId: params.classTeacherId || '',
       classTeacherName: ct ? ct.name : 'Unassigned',
-      roomNumber: `Room-${trimmedSection}`,
+      roomNumber: params.roomNumber || `Room-${trimmedSection}`,
       academicYear: effectiveAY,
     };
 
@@ -1802,6 +2400,115 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Classroom "${trimmedName}" created (Demo Mode, Join Code: ${generatedCode})`, 'success');
     addAuditLog('Classroom Created', trimmedName, `Created classroom with join code ${generatedCode}`, 'success');
     return { success: true, data: { ...newClass, join_code: generatedCode } };
+  };
+
+  const updateClassroom = async (
+    classroomId: string,
+    params: {
+      name: string;
+      semester: string;
+      section: string;
+      academicYear?: string;
+      joinCode?: string;
+      classTeacherId?: string;
+      department?: string;
+      roomNumber?: string;
+    }
+  ): Promise<{ success: boolean; data?: any; error?: string }> => {
+    const trimmedName = params.name.trim();
+    const trimmedSemester = params.semester.trim();
+    const trimmedSection = params.section.toUpperCase().trim();
+    const effectiveAY = (params.academicYear || academicConfig.academicYear || '2026-27').trim();
+
+    if (!trimmedName || !trimmedSemester || !trimmedSection) {
+      const err = 'Classroom name, semester, and section are required.';
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    const existingClass = classes.find((c) => c.id === classroomId);
+
+    if (isSupabaseConfigured) {
+      const updates: {
+        name: string;
+        semester: string;
+        section: string;
+        academic_year: string;
+        join_code?: string;
+      } = {
+        name: trimmedName,
+        semester: trimmedSemester,
+        section: trimmedSection,
+        academic_year: effectiveAY,
+      };
+      if (params.joinCode && params.joinCode.trim()) {
+        updates.join_code = params.joinCode.trim().toUpperCase();
+      }
+
+      const res = await supabaseUpdateClassroom(classroomId, updates);
+      if (res.error) {
+        showToast(`Failed to update classroom: ${res.error}`, 'error');
+        return { success: false, error: res.error };
+      }
+
+      const prevTeacherId = existingClass?.classTeacherId || '';
+      const nextTeacherId = params.classTeacherId || '';
+      if (prevTeacherId !== nextTeacherId) {
+        if (nextTeacherId) {
+          const assignRes = await supabaseAssignClassTeacher(classroomId, nextTeacherId);
+          if (assignRes.error) {
+            showToast(`Classroom updated, but failed to assign Class Teacher: ${assignRes.error}`, 'warning');
+          }
+        } else if (prevTeacherId) {
+          const remRes = await supabaseRemoveClassTeacherAssignment(classroomId, prevTeacherId);
+          if (remRes.error) {
+            showToast(`Classroom updated, but failed to unassign previous mentor: ${remRes.error}`, 'warning');
+          }
+        }
+      }
+
+      classroomOverridesRef.current.set(classroomId, {
+        roomNumber: params.roomNumber || existingClass?.roomNumber,
+        department: params.department || existingClass?.department,
+      });
+
+      addAuditLog(
+        'Classroom Updated',
+        trimmedName,
+        `Updated section ${trimmedSection}, Semester ${trimmedSemester}, AY ${effectiveAY}`,
+        'info'
+      );
+      await refreshData();
+      showToast(`Classroom "${trimmedName}" updated successfully!`, 'success');
+      return { success: true, data: res.data };
+    }
+
+    // Demo Mode
+    const nextTeacherId = params.classTeacherId || '';
+    const ct = nextTeacherId
+      ? classTeachers.find((t) => t.id === nextTeacherId) || userAccounts.find((u) => u.id === nextTeacherId)
+      : undefined;
+
+    setClasses((prev) =>
+      prev.map((c) =>
+        c.id === classroomId
+          ? {
+            ...c,
+            name: trimmedName,
+            semester: parseInt(trimmedSemester, 10) || c.semester,
+            section: trimmedSection,
+            department: params.department || c.department,
+            roomNumber: params.roomNumber || c.roomNumber,
+            academicYear: effectiveAY,
+            classTeacherId: nextTeacherId,
+            classTeacherName: ct ? ct.name : 'Unassigned',
+          }
+          : c
+      )
+    );
+    showToast(`Classroom "${trimmedName}" updated (Demo Mode)`, 'success');
+    addAuditLog('Classroom Updated', trimmedName, 'Updated classroom in Demo Mode', 'info');
+    return { success: true };
   };
 
   const createSubject = async (params: {
@@ -1822,6 +2529,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (!/^[0-9A-Z\-]{2,20}$/.test(trimmedCode)) {
       const err = 'Subject code must be 2-20 uppercase alphanumeric characters or hyphens (e.g. BCS401).';
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    if (subjects.some((s) => s.code.toUpperCase() === trimmedCode)) {
+      const err = `Subject code ${trimmedCode} already exists in curriculum.`;
       showToast(err, 'error');
       return { success: false, error: err };
     }
@@ -1849,11 +2562,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Demo Mode
-    if (subjects.some((s) => s.code.toUpperCase() === trimmedCode)) {
-      const err = `Subject code ${trimmedCode} already exists in curriculum.`;
-      showToast(err, 'error');
-      return { success: false, error: err };
-    }
 
     const newSub: Subject = {
       id: `sub-${Date.now()}`,
@@ -1873,6 +2581,147 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true, data: newSub };
   };
 
+  const updateSubject = async (
+    subjectId: string,
+    params: { name: string; code: string }
+  ): Promise<{ success: boolean; data?: any; error?: string }> => {
+    const trimmedName = params.name.trim();
+    const trimmedCode = params.code.toUpperCase().trim();
+
+    if (!trimmedName || !trimmedCode) {
+      const err = 'Subject name and code are required.';
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    if (!/^[0-9A-Z\-]{2,20}$/.test(trimmedCode)) {
+      const err = 'Subject code must be 2-20 uppercase alphanumeric characters or hyphens (e.g. BCS401).';
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    if (subjects.some((s) => s.id !== subjectId && s.code.toUpperCase() === trimmedCode)) {
+      const err = `Subject code ${trimmedCode} already exists in curriculum.`;
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    const existingSub = subjects.find((s) => s.id === subjectId);
+
+    if (isSupabaseConfigured) {
+      const res = await supabaseUpdateSubject(subjectId, {
+        name: trimmedName,
+        code: trimmedCode,
+      });
+
+      if (res.error) {
+        showToast(res.error, 'error');
+        return { success: false, error: res.error };
+      }
+
+      addAuditLog(
+        'Subject Updated',
+        `${trimmedCode} - ${trimmedName}`,
+        `Updated subject from ${existingSub?.code || ''} (${existingSub?.name || ''})`,
+        'success'
+      );
+      await refreshData();
+      showToast(`Subject "${trimmedCode}: ${trimmedName}" updated successfully!`, 'success');
+      return { success: true, data: res.data };
+    }
+
+    const oldCode = existingSub?.code;
+    setSubjects((prev) =>
+      prev.map((s) => (s.id === subjectId ? { ...s, name: trimmedName, code: trimmedCode } : s))
+    );
+    setAllSubjectAllocations((prev) =>
+      prev.map((a) => (a.subjectId === subjectId ? { ...a, subjectName: trimmedName, subjectCode: trimmedCode } : a))
+    );
+    setTimetables((prev) =>
+      prev.map((t) => (t.subjectId === subjectId ? { ...t, subjectName: trimmedName, subjectCode: trimmedCode } : t))
+    );
+    if (oldCode) {
+      setAssignments((prev) =>
+        prev.map((a) => (a.subjectCode === oldCode ? { ...a, subjectCode: trimmedCode, subjectName: trimmedName } : a))
+      );
+    }
+    showToast(`Subject "${trimmedCode}: ${trimmedName}" updated (Demo Mode)`, 'success');
+    addAuditLog('Subject Updated', `${trimmedCode} - ${trimmedName}`, 'Updated subject in Demo Mode', 'success');
+    return { success: true };
+  };
+
+  const deleteSubject = async (subjectId: string): Promise<{ success: boolean; error?: string }> => {
+    const targetSub = subjects.find((s) => s.id === subjectId);
+    const links: string[] = [];
+
+    if (timetables.some((t) => t.subjectId === subjectId)) {
+      links.push('timetable periods');
+    }
+    if (
+      targetSub &&
+      students.some((stu) =>
+        stu.subjects?.some(
+          (sub) =>
+            sub.subjectCode === targetSub.code &&
+            (sub.classesHeld > 0 || sub.ia1 !== null || sub.ia2 !== null || sub.ia3 !== null)
+        )
+      )
+    ) {
+      links.push('attendance or IA marks');
+    }
+    if (targetSub && assessmentHistory.some((h) => h.subjectCode === targetSub.code)) {
+      links.push('assessment history');
+    }
+    if (targetSub && assignments.some((a) => a.subjectCode === targetSub.code)) {
+      links.push('assignments');
+    }
+    if (targetSub && correctionRequests.some((r) => r.subjectCode === targetSub.code)) {
+      links.push('correction requests');
+    }
+
+    if (links.length > 0) {
+      const err = `Cannot delete subject "${targetSub?.name || ''}" (${targetSub?.code || ''}) because it is linked to existing ${links.join(', ')}.`;
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    if (isSupabaseConfigured) {
+      const res = await supabaseDeleteSubject(subjectId);
+      if (res.error) {
+        showToast(res.error, 'error');
+        return { success: false, error: res.error };
+      }
+
+      addAuditLog(
+        'Subject Deleted',
+        `${targetSub?.code || subjectId} - ${targetSub?.name || ''}`,
+        'Deleted unused subject from institutional curriculum',
+        'success'
+      );
+      await refreshData();
+      showToast(`Subject "${targetSub?.code || ''}: ${targetSub?.name || ''}" deleted.`, 'success');
+      return { success: true };
+    }
+
+    setSubjects((prev) => prev.filter((s) => s.id !== subjectId));
+    setAllSubjectAllocations((prev) => prev.filter((a) => a.subjectId !== subjectId));
+    setTeachingRequests((prev) => prev.filter((r) => r.subjectId !== subjectId));
+    showToast(`Subject "${targetSub?.code || ''}: ${targetSub?.name || ''}" deleted (Demo Mode)`, 'success');
+    addAuditLog('Subject Deleted', `${targetSub?.code || ''} - ${targetSub?.name || ''}`, 'Deleted subject in Demo Mode', 'success');
+    return { success: true };
+  };
+
+  const pendingTeachingRequests = useMemo(() => {
+    const activeTeacherIds = new Set<string>();
+    if (currentUser?.id) activeTeacherIds.add(currentUser.id);
+    if (!isSupabaseConfigured && (currentRole === 'teacher' || currentRole === 'class_teacher')) {
+      activeTeacherIds.add(currentRole === 'teacher' ? 't-1' : 'ct-1');
+    }
+    return teachingRequests.filter(
+      (r) => r.status === 'pending' && activeTeacherIds.has(r.teacherId)
+    );
+  }, [teachingRequests, currentUser?.id, isSupabaseConfigured, currentRole]);
+
   const handleAdminAssignSubjectTeacher = async (
     classroomId: string,
     subjectId: string,
@@ -1885,42 +2734,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const sub = subjects.find((s) => s.id === subjectId);
-    const teacher = userAccounts.find((u) => u.id === teacherId) || subjectTeachers.find((t) => t.id === teacherId);
+    const teacher =
+      userAccounts.find((u) => u.id === teacherId) ||
+      subjectTeachers.find((t) => t.id === teacherId) ||
+      classTeachers.find((t) => t.id === teacherId);
     const cls = classes.find((c) => c.id === classroomId);
 
-    if (isSupabaseConfigured) {
-      const res = await supabaseAdminAssignSubjectTeacher(classroomId, subjectId, teacherId);
-      if (res.error) {
-        const fallback = await supabaseAssignSubjectTeacher(classroomId, subjectId, teacherId);
-        if (fallback.error) {
-          showToast(`Failed to assign subject teacher: ${res.error}`, 'error');
-          return { success: false, error: res.error };
-        }
-      }
-
-      addAuditLog(
-        'Subject Teacher Allotted',
-        `${sub?.code || 'Subject'} -> ${cls?.name || 'Classroom'}`,
-        `Assigned ${teacher?.name || 'Teacher'} to teach ${sub?.name || 'course'}`,
-        'success'
+    // Check existing accepted allocation or pending request for exact (classroomId, subjectId, teacherId)
+    const alreadyAccepted = allSubjectAllocations.some(
+      (a) => a.classroomId === classroomId && a.subjectId === subjectId && a.teacherId === teacherId && a.status === 'accepted'
+    );
+    if (alreadyAccepted) {
+      return { success: true };
+    }
+    const alreadyPending = teachingRequests.some(
+      (r) => r.classroomId === classroomId && r.subjectId === subjectId && r.teacherId === teacherId && r.status === 'pending'
+    );
+    if (alreadyPending) {
+      showToast(
+        `Teaching request for ${sub?.code || 'course'} (${cls?.name || 'section'}) is already pending ${teacher?.name || 'teacher'}'s response.`,
+        'info'
       );
-      await refreshData();
-      showToast(`Assigned ${teacher?.name || 'Teacher'} to ${sub?.code || 'course'} for ${cls?.name || 'section'}`, 'success');
       return { success: true };
     }
 
-    // Demo Mode
+    if (isSupabaseConfigured) {
+      const res = await supabaseRequestSubjectTeacher(classroomId, subjectId, teacherId);
+      if (res.error) {
+        showToast(`Failed to send teaching request: ${res.error}`, 'error');
+        return { success: false, error: res.error };
+      }
+
+      addAuditLog(
+        'Teaching Request Sent',
+        `${sub?.code || 'Subject'} -> ${cls?.name || 'Classroom'}`,
+        `Requested ${teacher?.name || 'Teacher'} to teach ${sub?.name || 'course'} (awaiting acceptance)`,
+        'info'
+      );
+      await refreshData();
+      showToast(`Teaching request sent to ${teacher?.name || 'Teacher'} for ${sub?.code || 'course'} (${cls?.name || 'section'})`, 'success');
+      return { success: true };
+    }
+
+    // Demo Mode: create pending request in teachingRequests (never in allSubjectAllocations until accepted)
     if (!sub || !teacher || !cls) {
       showToast('Subject, Teacher, or Classroom not found in local state', 'error');
       return { success: false, error: 'Entity not found' };
     }
 
-    setAllSubjectAllocations((prev) => {
-      const filtered = prev.filter((a) => !(a.classroomId === classroomId && a.subjectId === subjectId));
+    const nowIso = new Date().toISOString();
+    setTeachingRequests((prev) => {
+      const updated = prev.map((r) =>
+        r.classroomId === classroomId && r.subjectId === subjectId && r.teacherId !== teacherId && r.status === 'pending'
+          ? { ...r, status: 'cancelled' as const }
+          : r
+      );
       return [
-        ...filtered,
         {
-          id: `${classroomId}_${subjectId}`,
+          id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           classroomId,
           classroomName: cls.name,
           subjectId,
@@ -1929,13 +2800,140 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           teacherId: teacher.id,
           teacherName: teacher.name,
           teacherDepartment: teacher.department,
-          assignedAt: new Date().toISOString(),
+          status: 'pending',
+          requestedBy: currentUser?.id || (currentRole === 'admin' ? 'admin-1' : 'ct-1'),
+          requestedAt: nowIso,
         },
+        ...updated,
       ];
     });
 
-    showToast(`Assigned ${teacher.name} to ${sub.code} for ${cls.name}`, 'success');
-    addAuditLog('Subject Teacher Allotted', `${sub.code} -> ${cls.name}`, `Assigned ${teacher.name}`, 'success');
+    showToast(`Teaching request sent to ${teacher.name} for ${sub.code} (${cls.name})`, 'success');
+    addAuditLog('Teaching Request Sent', `${sub.code} -> ${cls.name}`, `Requested ${teacher.name} (awaiting acceptance)`, 'info');
+    return { success: true };
+  };
+
+  const respondToTeachingRequest = async (
+    classroomId: string,
+    subjectId: string,
+    decision: 'accepted' | 'rejected',
+    note?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const sub = subjects.find((s) => s.id === subjectId);
+    const cls = classes.find((c) => c.id === classroomId);
+
+    if (isSupabaseConfigured) {
+      const res = await supabaseRespondToTeachingRequest(classroomId, subjectId, decision, note);
+      if (res.error) {
+        showToast(`Could not process teaching request: ${res.error}`, 'error');
+        return { success: false, error: res.error };
+      }
+
+      addAuditLog(
+        decision === 'accepted' ? 'Teaching Request Accepted' : 'Teaching Request Rejected',
+        `${sub?.code || 'Subject'} (${cls?.name || 'Classroom'})`,
+        `${currentUser?.name || 'Faculty'} ${decision} the teaching assignment.`,
+        decision === 'accepted' ? 'success' : 'warning'
+      );
+      await refreshData();
+      showToast(
+        decision === 'accepted'
+          ? `Accepted ${sub?.code || 'subject'} for ${cls?.name || 'classroom'}. Workspace & schedule synced.`
+          : `Rejected ${sub?.code || 'subject'} for ${cls?.name || 'classroom'}.`,
+        decision === 'accepted' ? 'success' : 'info'
+      );
+      return { success: true };
+    }
+
+    // Demo Mode
+    const targetTeacherId = currentUser?.id || (currentRole === 'teacher' ? 't-1' : 'ct-1');
+    const pendingMatch = teachingRequests.find(
+      (r) =>
+        r.classroomId === classroomId &&
+        r.subjectId === subjectId &&
+        r.teacherId === targetTeacherId &&
+        r.status === 'pending'
+    );
+    if (!pendingMatch) {
+      const err = 'Teaching request is no longer pending (it may have been cancelled or already processed).';
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
+    const nowIso = new Date().toISOString();
+    setTeachingRequests((prev) =>
+      prev.map((r) => {
+        if (r.id === pendingMatch.id) {
+          return { ...r, status: decision, respondedAt: nowIso, responseNote: note };
+        }
+        if (
+          decision === 'accepted' &&
+          r.classroomId === classroomId &&
+          r.subjectId === subjectId &&
+          r.teacherId !== targetTeacherId &&
+          r.status === 'pending'
+        ) {
+          return { ...r, status: 'cancelled' as const };
+        }
+        return r;
+      })
+    );
+
+    if (decision === 'accepted' && sub && cls) {
+      const teacher =
+        userAccounts.find((u) => u.id === targetTeacherId) ||
+        subjectTeachers.find((t) => t.id === targetTeacherId) ||
+        classTeachers.find((t) => t.id === targetTeacherId);
+      setAllSubjectAllocations((prev) => [
+        ...prev.filter((a) => !(a.classroomId === classroomId && a.subjectId === subjectId)),
+        {
+          id: `${classroomId}_${subjectId}_${targetTeacherId}`,
+          classroomId,
+          classroomName: cls.name,
+          subjectId,
+          subjectCode: sub.code,
+          subjectName: sub.name,
+          teacherId: targetTeacherId,
+          teacherName: teacher?.name || pendingMatch.teacherName,
+          teacherDepartment: teacher?.department || pendingMatch.teacherDepartment,
+          assignedAt: nowIso,
+          status: 'accepted',
+          requestedBy: pendingMatch.requestedBy,
+          requestedAt: pendingMatch.requestedAt,
+          respondedAt: nowIso,
+          responseNote: note,
+        },
+      ]);
+
+      const isLab = sub.code.toUpperCase().includes('L') || sub.name.toLowerCase().includes('lab');
+      setTeacherCourses((prev) => {
+        const exists = prev.some((c) => c.classId === classroomId && c.subjectId === subjectId);
+        if (exists) return prev;
+        return [
+          ...prev,
+          {
+            id: `${classroomId}_${subjectId}`,
+            subjectId: sub.id,
+            code: sub.code,
+            name: sub.name,
+            classId: cls.id,
+            className: cls.name,
+            semester: cls.semester,
+            section: cls.section,
+            credits: isLab ? 2 : 4,
+            studentsCount: cls.totalStudents || 0,
+            type: isLab ? 'Lab' : 'Theory',
+          },
+        ];
+      });
+    }
+
+    showToast(
+      decision === 'accepted'
+        ? `Accepted ${sub?.code || 'subject'} for ${cls?.name || 'classroom'}.`
+        : `Rejected ${sub?.code || 'subject'} for ${cls?.name || 'classroom'}.`,
+      decision === 'accepted' ? 'success' : 'info'
+    );
     return { success: true };
   };
 
@@ -1955,19 +2953,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const teacher = userAccounts.find((u) => u.id === teacherId) || subjectTeachers.find((t) => t.id === teacherId);
 
     if (isSupabaseConfigured) {
-      const res = await supabaseAdminRemoveSubjectTeacher(classroomId, subjectId, teacherId);
+      const res = await supabaseCancelTeachingRequest(classroomId, subjectId, teacherId);
       if (res.error) {
-        const fallback = await supabaseRemoveSubjectTeacherAssignment(classroomId, subjectId, teacherId);
-        if (fallback.error) {
-          showToast(`Failed to remove assignment: ${res.error}`, 'error');
-          return { success: false, error: res.error };
+        const remRes = await supabaseAdminRemoveSubjectTeacher(classroomId, subjectId, teacherId);
+        if (remRes.error) {
+          const fallback = await supabaseRemoveSubjectTeacherAssignment(classroomId, subjectId, teacherId);
+          if (fallback.error) {
+            showToast(`Failed to remove assignment: ${res.error}`, 'error');
+            return { success: false, error: res.error };
+          }
         }
       }
 
       addAuditLog(
         'Subject Teacher Removed',
         `${sub?.code || 'Subject'} (${cls?.name || 'Classroom'})`,
-        `Removed ${teacher?.name || 'Teacher'} allocation`,
+        `Cancelled/removed ${teacher?.name || 'Teacher'} allocation`,
         'warning'
       );
       await refreshData();
@@ -1975,12 +2976,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: true };
     }
 
-    // Demo Mode
+    // Demo Mode: cancel request and remove active allocation
+    setTeachingRequests((prev) =>
+      prev.map((r) =>
+        r.classroomId === classroomId && r.subjectId === subjectId && r.teacherId === teacherId && (r.status === 'pending' || r.status === 'accepted')
+          ? { ...r, status: 'cancelled' as const }
+          : r
+      )
+    );
     setAllSubjectAllocations((prev) =>
       prev.filter((a) => !(a.classroomId === classroomId && a.subjectId === subjectId && a.teacherId === teacherId))
     );
-    showToast('Teacher assignment removed', 'info');
-    addAuditLog('Subject Teacher Removed', `${sub?.code || 'Subject'} (${cls?.name || 'Classroom'})`, 'Removed teacher allocation (Demo Mode)', 'warning');
+    setTeacherCourses((prev) =>
+      prev.filter((c) => !(c.classId === classroomId && c.subjectId === subjectId))
+    );
+    showToast('Teacher assignment cancelled', 'info');
+    addAuditLog('Subject Teacher Removed', `${sub?.code || 'Subject'} (${cls?.name || 'Classroom'})`, 'Cancelled teacher allocation (Demo Mode)', 'warning');
     return { success: true };
   };
 
@@ -2051,6 +3062,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         semesterType,
         alertEvaluationFrequency,
         autoNotifyMentors,
+        collegeName: cfg.collegeName?.trim(),
+        collegeCode: cfg.collegeCode?.trim().toUpperCase(),
+        affiliation: cfg.affiliation?.trim(),
+        contactEmail: cfg.contactEmail?.trim(),
+        contactPhone: cfg.contactPhone?.trim(),
+        departments: cfg.departments,
       });
 
       const res = await adminUpdateAcademicConfig(dbRow);
@@ -2090,38 +3107,141 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const getSubjectConfig = (subjectCode: string): SubjectAssessmentConfig => {
-    return subjectConfigs.find((c) => c.subjectCode === subjectCode) || initialSubjectAssessmentConfigs[0];
+    const matched = subjectConfigs.find((c) => c.subjectCode === subjectCode);
+    if (matched) return matched;
+    const sub = subjects.find((s) => s.code === subjectCode);
+    const baseline = initialSubjectAssessmentConfigs.find((c) => c.subjectCode === subjectCode) || initialSubjectAssessmentConfigs[0];
+    if (sub) {
+      return {
+        ...baseline,
+        id: `cfg-${sub.id}`,
+        subjectCode: sub.code,
+        subjectName: sub.name,
+        department: sub.department || baseline.department,
+      };
+    }
+    return baseline;
   };
 
-  const updateSubjectConfig = (config: SubjectAssessmentConfig) => {
+  const updateSubjectConfig = async (
+    config: SubjectAssessmentConfig,
+    scope?: { classroomId?: string; subjectId?: string }
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (
+      !Number.isFinite(config.iaTestCount) || config.iaTestCount < 1 || config.iaTestCount > 5 ||
+      !Number.isFinite(config.iaMaxMarks) || config.iaMaxMarks < 1 || config.iaMaxMarks > 100 ||
+      !Number.isFinite(config.assignmentMaxMarks) || config.assignmentMaxMarks < 1 || config.assignmentMaxMarks > 100 ||
+      !Number.isFinite(config.passingMarksPercent) || config.passingMarksPercent < 1 || config.passingMarksPercent > 100
+    ) {
+      const err = 'Invalid assessment values. IA tests (1–5), IA max (1–100), assignment max (1–100), and passing % (1–100) must be positive.';
+      showToast(err, 'error');
+      return { success: false, error: err };
+    }
+
     const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
-    setSubjectConfigs((prev) =>
-      prev.map((c) => (c.subjectCode === config.subjectCode ? { ...config, lastUpdated: timestamp } : c))
-    );
-    showToast(`Assessment settings for ${config.subjectCode} updated`, 'success');
+    const targetClassId = scope?.classroomId || config.classId;
+    const targetSubjectId =
+      scope?.subjectId ||
+      subjects.find((s) => s.code === config.subjectCode)?.id;
+
+    if (isSupabaseConfigured) {
+      if (!targetClassId || !targetSubjectId) {
+        const err = 'Missing classroom or subject identifier for saving configuration.';
+        showToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const { data, error } = await upsertSubjectAssessmentConfig({
+        classroom_id: targetClassId,
+        subject_id: targetSubjectId,
+        subject_code: config.subjectCode,
+        ia_test_count: config.iaTestCount,
+        ia_max_marks: config.iaMaxMarks,
+        assignment_count: config.assignmentCount,
+        assignment_max_marks: config.assignmentMaxMarks,
+        passing_marks_percent: config.passingMarksPercent,
+        attendance_shortage_threshold: config.attendanceShortageThreshold,
+        is_marks_locked: config.isMarksLocked,
+        updated_by: currentUser?.id || null,
+      });
+
+      if (error || !data) {
+        const errMsg = error || 'Failed to save subject configuration.';
+        showToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+    }
+
+    const updatedConfig: SubjectAssessmentConfig = {
+      ...config,
+      classId: targetClassId || config.classId,
+      lastUpdated: timestamp,
+    };
+
+    setSubjectConfigs((prev) => {
+      const exists = prev.some((c) => c.subjectCode === config.subjectCode);
+      return exists
+        ? prev.map((c) => (c.subjectCode === config.subjectCode ? updatedConfig : c))
+        : [...prev, updatedConfig];
+    });
+    showToast(`Assessment settings for ${config.subjectCode} saved`, 'success');
     addAuditLog(
       'Assessment Config Updated',
       `${config.subjectCode} (${config.subjectName})`,
-      `IA Max: ${config.iaMaxMarks}, Asg Max: ${config.assignmentMaxMarks}, Min Att: ${config.attendanceShortageThreshold}%, Status: ${config.isMarksLocked ? 'Locked' : 'Open'}`,
+      `IA Max: ${config.iaMaxMarks} (${config.iaTestCount} tests), Asg Max: ${config.assignmentMaxMarks}, Min Att: ${config.attendanceShortageThreshold}%, Status: ${config.isMarksLocked ? 'Locked' : 'Open'}`,
       'success'
     );
+    return { success: true };
   };
 
-  const resetSubjectConfig = (subjectCode: string) => {
-    const baseline = initialSubjectAssessmentConfigs.find((c) => c.subjectCode === subjectCode);
-    if (baseline) {
-      const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
-      setSubjectConfigs((prev) =>
-        prev.map((c) => (c.subjectCode === subjectCode ? { ...baseline, lastUpdated: timestamp } : c))
-      );
-      showToast(`Reset ${subjectCode} configuration to VTU baseline`, 'info');
-      addAuditLog(
-        'Assessment Config Reset',
-        subjectCode,
-        'Restored autonomous academic assessment parameters to VTU standard baseline',
-        'info'
-      );
+  const resetSubjectConfig = async (
+    subjectCode: string,
+    scope?: { classroomId?: string; subjectId?: string }
+  ): Promise<{ success: boolean; error?: string }> => {
+    const targetClassId = scope?.classroomId;
+    const targetSubjectId =
+      scope?.subjectId ||
+      subjects.find((s) => s.code === subjectCode)?.id;
+
+    if (isSupabaseConfigured) {
+      if (!targetClassId || !targetSubjectId) {
+        const err = 'Missing classroom or subject identifier for resetting configuration.';
+        showToast(err, 'error');
+        return { success: false, error: err };
+      }
+      const { error } = await deleteSubjectAssessmentConfig(targetClassId, targetSubjectId);
+      if (error) {
+        showToast(`Failed to reset configuration: ${error}`, 'error');
+        return { success: false, error };
+      }
     }
+
+    const sub = subjects.find((s) => s.code === subjectCode);
+    const baselineTemplate = initialSubjectAssessmentConfigs.find((c) => c.subjectCode === subjectCode) || initialSubjectAssessmentConfigs[0];
+    const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const restored: SubjectAssessmentConfig = {
+      ...baselineTemplate,
+      id: sub ? `cfg-${sub.id}` : baselineTemplate.id,
+      subjectCode,
+      subjectName: sub?.name || baselineTemplate.subjectName,
+      classId: targetClassId || baselineTemplate.classId,
+      lastUpdated: timestamp,
+    };
+
+    setSubjectConfigs((prev) => {
+      const exists = prev.some((c) => c.subjectCode === subjectCode);
+      return exists
+        ? prev.map((c) => (c.subjectCode === subjectCode ? restored : c))
+        : [...prev, restored];
+    });
+    showToast(`Reset ${subjectCode} configuration to baseline`, 'info');
+    addAuditLog(
+      'Assessment Config Reset',
+      subjectCode,
+      'Restored academic assessment parameters to default baseline',
+      'info'
+    );
+    return { success: true };
   };
 
   const fetchAssignments = useCallback(async () => {
@@ -2207,11 +3327,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        // 2. Insert assignment
+        // 2. Resolve and validate actual subject ID (never fall back to classroom_id)
+        const resolvedSubjectId =
+          a.subjectId ||
+          subjects.find((s) => s.code.trim().toUpperCase() === (a.subjectCode || '').trim().toUpperCase())?.id;
+        if (!resolvedSubjectId) {
+          showToast(
+            `Unable to resolve subject "${a.subjectCode || 'Unknown'}" for assignment creation. Please select a valid curriculum subject.`,
+            'error'
+          );
+          return false;
+        }
+
+        // 3. Insert assignment
         const { data: createdRow, error: insertErr } = await insertPersistentAssignment({
           id: tempId,
           classroom_id: a.classId,
-          subject_id: a.subjectId || subjects.find((s) => s.code === a.subjectCode)?.id || a.classId,
+          subject_id: resolvedSubjectId,
           title: a.title,
           instructions: a.description || '',
           due_date: new Date(a.dueDate).toISOString(),
@@ -2276,14 +3408,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev.map((asg) =>
             asg.id === id
               ? {
-                  ...asg,
-                  ...updates,
-                  title: data.title,
-                  description: data.instructions,
-                  dueDate: data.due_date.split('T')[0],
-                  maxMarks: data.max_marks,
-                  status: data.status,
-                }
+                ...asg,
+                ...updates,
+                title: data.title,
+                description: data.instructions,
+                dueDate: data.due_date.split('T')[0],
+                maxMarks: data.max_marks,
+                status: data.status,
+              }
               : asg
           )
         );
@@ -2418,7 +3550,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   };
 
-  const resolveAlert = (alertId: string) => {
+  const resolveAlert = async (alertId: string) => {
+    if (isSupabaseConfigured) {
+      const ok = await markNotificationRead(alertId);
+      if (!ok) return;
+    }
+
     setAlerts((prev) =>
       prev.map((alt) => (alt.id === alertId ? { ...alt, status: 'resolved' as const } : alt))
     );
@@ -2730,6 +3867,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!req) return;
 
     if (isSupabaseConfigured) {
+      if (req.status !== 'pending') {
+        showToast('This join request has already been processed.', 'info');
+        return;
+      }
       const { error } = await respondToJoinRequest(id, 'approved');
       if (error) {
         showToast(`Supabase RPC Error: ${error}`, 'error');
@@ -2752,7 +3893,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         email: req.email,
         phone: req.phone,
         collegeId: 'col-1',
-        collegeName: 'RV College of Engineering',
+        collegeName: 'Jain College of Engineering and Technology, Hubli',
         classId: req.classId,
         className: '5th Sem CSE - Section A',
         semester: req.semester,
@@ -2776,6 +3917,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!req) return;
 
     if (isSupabaseConfigured) {
+      if (req.status !== 'pending') {
+        showToast('This join request has already been processed.', 'info');
+        return;
+      }
       const { error } = await respondToJoinRequest(id, 'rejected');
       if (error) {
         showToast(`Supabase RPC Error: ${error}`, 'error');
@@ -2843,11 +3988,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (
       options?: ListAuditLogsOptions
     ): Promise<{ success: boolean; data?: { rows: AuditLogItem[]; totalCount: number }; error?: string }> => {
-      setIsAuditLoading(true);
+      const seq = ++auditFetchSeqRef.current;
+      const isInitialLoad = auditLogsRef.current.length === 0;
+      if (isInitialLoad) {
+        setIsAuditLoading(true);
+      }
       try {
         if (!isSupabaseConfigured) {
           // Demo Mode in-memory filtering & pagination
-          let filtered = [...auditLogs];
+          let filtered = [...auditLogsRef.current];
 
           if (options?.action && options.action !== 'all') {
             filtered = filtered.filter(
@@ -2892,6 +4041,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const res = await listAuditLogs(options);
+        if (seq !== auditFetchSeqRef.current) {
+          return { success: false, error: 'Stale audit request superseded' };
+        }
         if (res.error) {
           return { success: false, error: res.error };
         }
@@ -2920,14 +4072,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const message = err instanceof Error ? err.message : 'Failed to fetch audit logs';
         return { success: false, error: message };
       } finally {
-        setIsAuditLoading(false);
+        if (seq === auditFetchSeqRef.current) {
+          setIsAuditLoading(false);
+        }
       }
     },
-    [isSupabaseConfigured, auditLogs]
+    []
   );
 
   const addUserAccount = async (
-    user: Omit<UserAccount, 'id' | 'createdAt' | 'lastLogin'>
+    user: Omit<UserAccount, 'id' | 'createdAt' | 'lastLogin'> & { password?: string }
   ): Promise<{ success: boolean; error?: string }> => {
     if (isSupabaseConfigured) {
       const dbRole = frontendRoleToDb(user.role);
@@ -2939,6 +4093,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         phone: user.phone || null,
         identifier: user.identifier || null,
         assignedClassId: user.assignedClassId || null,
+        password: user.password || null,
       });
 
       if (res.error) {
@@ -2970,43 +4125,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateUserAccount = async (user: UserAccount) => {
+    const isClassTeacherCaller =
+      currentRole === 'class_teacher' || currentUser?.profile?.role === 'class_teacher';
+
     if (isSupabaseConfigured) {
-      const { error } = await adminUpdateProfile(user.id, {
-        department: user.department || null,
-        usn: user.identifier || null,
-      });
-      if (error) {
-        showToast(`Failed to update profile in Supabase: ${error}`, 'error');
-        return;
-      }
-      if (user.phone) {
-        await supabaseUpdateProfile(user.id, { phone: user.phone });
+      if (isClassTeacherCaller) {
+        const { error } = await coordinatorUpdateFacultyProfile(user.id, {
+          display_name: user.name,
+          phone: user.phone ?? '',
+          department: user.department ?? '',
+          usn: user.identifier ?? '',
+        });
+        if (error) {
+          showToast(`Failed to update faculty profile in Supabase: ${error}`, 'error');
+          return;
+        }
+      } else {
+        const { error } = await adminUpdateProfile(user.id, {
+          department: user.department || null,
+          usn: user.identifier || null,
+        });
+        if (error) {
+          showToast(`Failed to update profile in Supabase: ${error}`, 'error');
+          return;
+        }
+        if (user.phone) {
+          await supabaseUpdateProfile(user.id, { phone: user.phone });
+        }
       }
       await refreshData();
       showToast(`Updated account details for ${user.name} in Supabase`, 'success');
-      addAuditLog('Account Updated', `${user.name} (${user.identifier})`, `Administrator updated account profile info.`, 'info');
+      addAuditLog('Account Updated', `${user.name} (${user.identifier})`, `${isClassTeacherCaller ? 'Class Teacher' : 'Administrator'} updated account profile info.`, 'info');
       return;
     }
 
     setUserAccounts((prev) => prev.map((u) => (u.id === user.id ? user : u)));
+    if (user.role === 'teacher') {
+      setSubjectTeachers((prev) =>
+        prev.map((st) =>
+          st.id === user.id || (user.email && st.email === user.email)
+            ? {
+                ...st,
+                name: user.name,
+                phone: user.phone || st.phone,
+                department: user.department || st.department,
+                identifier: user.identifier || st.identifier,
+              }
+            : st
+        )
+      );
+    }
     showToast(`Updated account details for ${user.name}`, 'success');
-    addAuditLog('Account Updated', `${user.name} (${user.identifier})`, `Administrator updated account profile info.`, 'info');
+    addAuditLog('Account Updated', `${user.name} (${user.identifier})`, `${isClassTeacherCaller ? 'Class Teacher' : 'Administrator'} updated account profile info.`, 'info');
   };
 
   const toggleUserStatus = async (id: string, explicitStatus?: 'active' | 'suspended' | 'inactive') => {
-    // 1. Prevent admin self-suspension
+    // 1. Prevent self-suspension
     if (currentUser && currentUser.id === id) {
-      showToast('Administrators cannot suspend or deactivate their own account.', 'error');
+      showToast('You cannot suspend or deactivate your own account.', 'error');
       return;
     }
 
+    const isClassTeacherCaller =
+      currentRole === 'class_teacher' || currentUser?.profile?.role === 'class_teacher';
     const targetUser = userAccounts.find((u) => u.id === id);
     const nextStatus: 'active' | 'suspended' | 'inactive' =
       explicitStatus || (targetUser?.status === 'active' ? 'suspended' : 'active');
 
     // 2. Live Supabase integration
     if (isSupabaseConfigured) {
-      const { error } = await adminToggleUserStatus(id, nextStatus);
+      const { error } = isClassTeacherCaller
+        ? await coordinatorToggleFacultyStatus(id, nextStatus)
+        : await adminToggleUserStatus(id, nextStatus);
       if (error) {
         showToast(`Failed to update account status in Supabase: ${error}`, 'error');
         return;
@@ -3019,7 +4209,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addAuditLog(
         nextStatus === 'active' ? 'Account Activated' : nextStatus === 'suspended' ? 'Account Suspended' : 'Account Deactivated',
         `${targetUser?.name || 'User'} (${targetUser?.identifier || id.slice(0, 8)})`,
-        `Administrator switched account status to ${nextStatus}.`,
+        `${isClassTeacherCaller ? 'Class Teacher' : 'Administrator'} switched account status to ${nextStatus}.`,
         nextStatus === 'active' ? 'success' : 'warning'
       );
       return;
@@ -3039,10 +4229,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (modifiedUser) {
       const email = modifiedUser.email;
       setClassTeachers((prev) =>
-        prev.map((ct) => (ct.email === email ? { ...ct, status: nextStatus === 'active' ? 'active' : 'inactive' } : ct))
+        prev.map((ct) => (ct.id === id || ct.email === email ? { ...ct, status: nextStatus === 'active' ? 'active' : 'inactive' } : ct))
       );
       setSubjectTeachers((prev) =>
-        prev.map((st) => (st.email === email ? { ...st, status: nextStatus === 'active' ? 'active' : 'inactive' } : st))
+        prev.map((st) => (st.id === id || st.email === email ? { ...st, status: nextStatus === 'active' ? 'active' : 'inactive' } : st))
       );
       setStudents((prev) =>
         prev.map((st) => (st.email === email ? { ...st, status: nextStatus === 'active' ? 'active' : 'inactive' } : st))
@@ -3098,6 +4288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     department: string;
     status: 'active' | 'inactive';
     assignedClassId?: string;
+    password?: string;
   }): Promise<boolean> => {
     if (isSupabaseConfigured) {
       const res = await adminProvisionUser({
@@ -3108,6 +4299,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         phone: data.phone || null,
         identifier: data.identifier || null,
         assignedClassId: data.assignedClassId || null,
+        password: data.password || null,
       });
 
       if (res.error) {
@@ -3143,13 +4335,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       email: data.email,
       phone: data.phone || '+91 98450 00000',
       collegeId: selectedCollegeId,
-      collegeName: colleges.find((c) => c.id === selectedCollegeId)?.name || 'RV College of Engineering',
+      collegeName: colleges.find((c) => c.id === selectedCollegeId)?.name || 'Jain College of Engineering and Technology, Hubli',
       department: data.department || 'Computer Science & Engineering',
       assignedClass: assignedClassObj ? assignedClassObj.name : 'Unassigned',
       assignedClassId: data.assignedClassId || '',
       totalStudents: assignedClassObj ? assignedClassObj.totalStudents : 0,
       status: data.status,
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80'
     };
 
     setClassTeachers((prev) => [newCT, ...prev]);
@@ -3240,11 +4431,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map((u) =>
         u.email === teacher.email
           ? {
-              ...u,
-              role: 'class_teacher',
-              assignedClass: assignedClassObj ? assignedClassObj.name : 'Unassigned',
-              assignedClassId: assignedClassId || ''
-            }
+            ...u,
+            role: 'class_teacher',
+            assignedClass: assignedClassObj ? assignedClassObj.name : 'Unassigned',
+            assignedClassId: assignedClassId || ''
+          }
           : u
       )
     );
@@ -3269,7 +4460,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const assignClassTeacherToClass = async (classTeacherId: string, classId: string) => {
-    const ct = classTeachers.find((c) => c.id === classTeacherId);
+    const ct =
+      classTeachers.find((c) => c.id === classTeacherId) ||
+      userAccounts.find((u) => u.id === classTeacherId);
     const cls = classes.find((c) => c.id === classId);
     if (!ct || !cls) return;
 
@@ -3285,12 +4478,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    const previousTeacherId = cls.classTeacherId && cls.classTeacherId !== classTeacherId ? cls.classTeacherId : '';
+
     setClassTeachers((prev) =>
-      prev.map((item) =>
-        item.id === classTeacherId
-          ? { ...item, assignedClass: cls.name, assignedClassId: cls.id, totalStudents: cls.totalStudents }
-          : item
-      )
+      prev.map((item) => {
+        if (item.id === classTeacherId) {
+          return { ...item, assignedClass: cls.name, assignedClassId: cls.id, totalStudents: cls.totalStudents };
+        }
+        if (previousTeacherId && item.id === previousTeacherId) {
+          return { ...item, assignedClass: 'Unassigned', assignedClassId: '', totalStudents: 0 };
+        }
+        return item;
+      })
     );
 
     setClasses((prev) =>
@@ -3298,38 +4497,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         c.id === classId
           ? { ...c, classTeacherId: ct.id, classTeacherName: ct.name }
           : c.classTeacherId === ct.id
-          ? { ...c, classTeacherId: '', classTeacherName: 'Unassigned' }
-          : c
+            ? { ...c, classTeacherId: '', classTeacherName: 'Unassigned' }
+            : c
       )
     );
 
     setUserAccounts((prev) =>
-      prev.map((u) =>
-        u.email === ct.email
-          ? { ...u, assignedClass: cls.name, assignedClassId: cls.id }
-          : u
-      )
+      prev.map((u) => {
+        if (u.id === ct.id || u.email === ct.email) {
+          return { ...u, assignedClass: cls.name, assignedClassId: cls.id };
+        }
+        if (previousTeacherId && u.id === previousTeacherId) {
+          return { ...u, assignedClass: 'Unassigned', assignedClassId: '' };
+        }
+        return u;
+      })
     );
 
     showToast(`Assigned ${ct.name} to ${cls.name}`, 'success');
     addAuditLog('Classroom Assigned', `${cls.name}`, `Assigned ${ct.name} as official Class Teacher.`, 'success');
   };
 
-  const removeClassTeacherAssignment = async (classTeacherId: string) => {
-    const ct = classTeachers.find((c) => c.id === classTeacherId);
-    if (!ct) return;
+  const removeClassTeacherAssignment = async (classTeacherId: string, classroomId?: string) => {
+    const ct =
+      classTeachers.find((c) => c.id === classTeacherId) ||
+      userAccounts.find((u) => u.id === classTeacherId);
+    const targetClassId =
+      classroomId ||
+      ct?.assignedClassId ||
+      classes.find((c) => c.classTeacherId === classTeacherId)?.id;
+    const targetClass = targetClassId ? classes.find((c) => c.id === targetClassId) : undefined;
+    const oldClassName = targetClass?.name || ct?.assignedClass || 'Classroom';
 
-    const oldClassName = ct.assignedClass;
-
-    if (isSupabaseConfigured && ct.assignedClassId) {
-      const { error } = await supabaseRemoveClassTeacherAssignment(ct.assignedClassId, classTeacherId);
+    if (isSupabaseConfigured) {
+      if (!targetClassId) return;
+      const { error } = await supabaseRemoveClassTeacherAssignment(targetClassId, classTeacherId || undefined);
       if (error) {
         showToast(`Failed to remove assignment: ${error}`, 'error');
         return;
       }
       await refreshData();
-      showToast(`Removed classroom assignment from ${ct.name} in Supabase`, 'warning');
-      addAuditLog('Classroom Unassigned', `${oldClassName}`, `Removed Class Teacher assignment for ${ct.name}.`, 'warning');
+      showToast(`Removed classroom assignment${ct ? ` from ${ct.name}` : ''} in Supabase`, 'warning');
+      addAuditLog('Classroom Unassigned', `${oldClassName}`, `Removed Class Teacher assignment${ct ? ` for ${ct.name}` : ''}.`, 'warning');
       return;
     }
 
@@ -3343,7 +4552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setClasses((prev) =>
       prev.map((c) =>
-        c.classTeacherId === ct.id
+        c.id === targetClassId || c.classTeacherId === classTeacherId
           ? { ...c, classTeacherId: '', classTeacherName: 'Unassigned' }
           : c
       )
@@ -3351,7 +4560,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setUserAccounts((prev) =>
       prev.map((u) =>
-        u.email === ct.email
+        u.id === classTeacherId || (ct?.email && u.email === ct.email)
           ? { ...u, assignedClass: 'Unassigned', assignedClassId: '' }
           : u
       )
@@ -3388,6 +4597,518 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Phase 6: College Management Workflows
+  const upsertTimetableEntry = async (entry: Omit<TimetableEntry, 'id'> & { id?: string }): Promise<{ success: boolean; error?: string }> => {
+    try {
+      if (isSupabaseConfigured) {
+        const row = entryToTimetableRow(entry);
+        const res = await supabaseUpsertTimetable(row);
+        if (res.error) {
+          showToast(`Failed to update timetable: ${res.error}`, 'error');
+          return { success: false, error: res.error };
+        }
+        if (!res.data) {
+          return { success: false, error: 'No data returned from timetable update' };
+        }
+        const mapped = timetableRowToEntry(res.data, {
+          classroomName: classes.find(c => c.id === entry.classroomId)?.name,
+          subjectCode: subjects.find(s => s.id === entry.subjectId)?.code,
+          subjectName: subjects.find(s => s.id === entry.subjectId)?.name,
+          teacherName: entry.teacherId
+            ? (userAccounts.find(u => u.id === entry.teacherId)?.name ||
+               subjectTeachers.find(t => t.id === entry.teacherId)?.name ||
+               classTeachers.find(t => t.id === entry.teacherId)?.name ||
+               entry.teacherName ||
+               'Assigned Faculty')
+            : 'Unassigned',
+        });
+        setTimetables(prev => {
+          const idx = prev.findIndex(t => t.id === mapped.id || (t.classroomId === mapped.classroomId && t.dayOfWeek === mapped.dayOfWeek && t.periodNumber === mapped.periodNumber));
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = mapped;
+            return next;
+          }
+          return [...prev, mapped];
+        });
+      } else {
+        const id = entry.id || `tt-${Date.now()}`;
+        const newEntry: TimetableEntry = {
+          ...entry,
+          id,
+          classroomName: entry.classroomName || classes.find(c => c.id === entry.classroomId)?.name,
+          subjectCode: entry.subjectCode || subjects.find(s => s.id === entry.subjectId)?.code || 'SUB',
+          subjectName: entry.subjectName || subjects.find(s => s.id === entry.subjectId)?.name || 'Subject',
+          teacherName: entry.teacherId
+            ? (entry.teacherName ||
+               userAccounts.find(u => u.id === entry.teacherId)?.name ||
+               subjectTeachers.find(t => t.id === entry.teacherId)?.name ||
+               classTeachers.find(t => t.id === entry.teacherId)?.name ||
+               'Assigned Faculty')
+            : 'Unassigned',
+        };
+        setTimetables(prev => {
+          const idx = prev.findIndex(t => (t.classroomId === newEntry.classroomId && t.dayOfWeek === newEntry.dayOfWeek && t.periodNumber === newEntry.periodNumber));
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = newEntry;
+            return next;
+          }
+          return [...prev, newEntry];
+        });
+      }
+      if (entry.teacherId) {
+        const existingAlloc = allSubjectAllocations.find(
+          (a) =>
+            a.classroomId === entry.classroomId &&
+            a.subjectId === entry.subjectId &&
+            a.teacherId === entry.teacherId
+        );
+        if (!existingAlloc || (existingAlloc.status !== 'accepted' && existingAlloc.status !== 'pending')) {
+          await handleAdminAssignSubjectTeacher(entry.classroomId, entry.subjectId, entry.teacherId);
+        }
+      }
+      showToast(`Period ${entry.periodNumber} schedule saved for ${entry.dayOfWeek}`, 'success');
+      addAuditLog('Timetable Updated', `${entry.dayOfWeek} Period ${entry.periodNumber}`, `Scheduled ${entry.subjectCode || 'Course'} in classroom.`, 'success');
+      return { success: true };
+    } catch (err: any) {
+      showToast(err.message || 'Error updating timetable', 'error');
+      return { success: false, error: err.message };
+    }
+  };
+
+  const deleteTimetableEntry = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      if (isSupabaseConfigured) {
+        const res = await supabaseDeleteTimetable(id);
+        if (res.error) {
+          showToast(`Failed to remove timetable entry: ${res.error}`, 'error');
+          return { success: false, error: res.error };
+        }
+      }
+      setTimetables(prev => prev.filter(t => t.id !== id));
+      showToast('Timetable period removed', 'info');
+      addAuditLog('Timetable Period Removed', `Period ID ${id}`, 'Deleted scheduled timetable period.', 'info');
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  };
+
+  const bulkImportStudents = async (studentsList: Partial<Student>[]): Promise<{ imported: number; errors: string[] }> => {
+    const errors: string[] = [];
+    let count = 0;
+
+    for (const item of studentsList) {
+      if (!item.usn || !item.name) {
+        errors.push(`Row missing USN or Student Name: ${JSON.stringify(item)}`);
+        continue;
+      }
+      const finalEmail = item.email || `${item.usn.toLowerCase()}@college.edu.in`;
+      const finalId = item.id || `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      const targetClass = classes.find(c => c.id === item.classId) || classes.find(c => c.section === item.section && Number(c.semester) === Number(item.semester)) || classes[0];
+
+      const newStudent: Student = {
+        id: finalId,
+        usn: item.usn.toUpperCase(),
+        name: item.name,
+        email: finalEmail,
+        phone: item.phone || '+91 98765 00000',
+        collegeId: targetClass?.collegeId || 'col-1',
+        collegeName: targetClass?.collegeName || 'Engineering College',
+        classId: targetClass?.id || '',
+        className: targetClass?.name || 'Unassigned',
+        semester: item.semester ? Number(item.semester) : (targetClass?.semester || 1),
+        branch: item.branch || targetClass?.department || 'CSE',
+        section: item.section || targetClass?.section || 'A',
+        overallAttendance: item.overallAttendance ?? 85,
+        totalClassesAttended: item.totalClassesAttended ?? 85,
+        totalClassesHeld: item.totalClassesHeld ?? 100,
+        avgIA: item.avgIA ?? 75,
+        alertsCount: 0,
+        status: 'active',
+        mentorName: item.mentorName || targetClass?.classTeacherName || '',
+        guardianName: item.guardianName,
+        guardianPhone: item.guardianPhone,
+        guardianEmail: item.guardianEmail,
+        guardianRelation: item.guardianRelation,
+        preferredContactMethod: item.preferredContactMethod || 'in_app',
+        guardianAlertThreshold: item.guardianAlertThreshold ?? 75,
+      };
+
+      if (isSupabaseConfigured) {
+        try {
+          const { error: upsertErr } = await (supabase.from('profiles') as any).upsert({
+            id: newStudent.id.includes('-') && newStudent.id.length === 36 ? newStudent.id : undefined,
+            display_name: newStudent.name,
+            usn: newStudent.usn,
+            phone: newStudent.phone,
+            department: newStudent.branch,
+            semester: newStudent.semester,
+            section: newStudent.section,
+            guardian_name: newStudent.guardianName,
+            guardian_phone: newStudent.guardianPhone,
+            guardian_email: newStudent.guardianEmail,
+            guardian_relation: newStudent.guardianRelation,
+            preferred_contact_method: newStudent.preferredContactMethod,
+            guardian_alert_threshold: newStudent.guardianAlertThreshold,
+            role: 'student',
+            status: 'active',
+          });
+          if (upsertErr) {
+            errors.push(`Failed to persist USN ${newStudent.usn}: ${upsertErr.message}`);
+          }
+        } catch (e: any) {
+          errors.push(`Error saving ${newStudent.usn}: ${e.message}`);
+        }
+      }
+
+      setStudents(prev => {
+        const existingIdx = prev.findIndex(s => s.usn.toUpperCase() === newStudent.usn.toUpperCase());
+        if (existingIdx >= 0) {
+          const next = [...prev];
+          next[existingIdx] = { ...next[existingIdx], ...newStudent };
+          return next;
+        }
+        return [...prev, newStudent];
+      });
+
+      setUserAccounts(prev => {
+        const exists = prev.some(u => u.identifier?.toUpperCase() === newStudent.usn.toUpperCase() || u.email.toLowerCase() === finalEmail.toLowerCase());
+        if (!exists) {
+          return [
+            ...prev,
+            {
+              id: finalId,
+              name: newStudent.name,
+              email: finalEmail,
+              identifier: newStudent.usn,
+              role: 'student',
+              department: newStudent.branch,
+              status: 'active',
+              createdAt: new Date().toISOString(),
+              phone: newStudent.phone,
+              assignedClass: newStudent.className,
+              assignedClassId: newStudent.classId,
+            }
+          ];
+        }
+        return prev;
+      });
+
+      count++;
+    }
+
+    showToast(`Bulk imported ${count} students successfully`, 'success');
+    addAuditLog('Bulk Student Import', `${count} Students`, `Imported ${count} student records via CSV/Excel.`, 'success');
+    return { imported: count, errors };
+  };
+
+  const bulkImportFaculty = async (facultyList: any[]): Promise<{ imported: number; errors: string[] }> => {
+    const errors: string[] = [];
+    let count = 0;
+
+    for (const f of facultyList) {
+      if (!f.name || !f.email) {
+        errors.push(`Row missing Name or Email: ${JSON.stringify(f)}`);
+        continue;
+      }
+      const assignedRole = f.role === 'class_teacher' ? 'class_teacher' : 'subject_teacher';
+      const id = f.id || `fac-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      const department = f.department || 'Computer Science & Engineering';
+
+      if (isSupabaseConfigured) {
+        try {
+          const provRes = await adminProvisionUser({
+            email: f.email,
+            password: 'TempPassword@123',
+            name: f.name,
+            role: assignedRole,
+            department,
+            identifier: f.identifier || `FAC-${Math.floor(100 + Math.random() * 900)}`,
+          });
+          if (provRes.error) {
+            errors.push(`Failed provisioning ${f.email}: ${provRes.error}`);
+          }
+        } catch (e: any) {
+          errors.push(`Provision error for ${f.email}: ${e.message}`);
+        }
+      }
+
+      setUserAccounts(prev => {
+        if (!prev.some(u => u.email.toLowerCase() === f.email.toLowerCase())) {
+          return [
+            ...prev,
+            {
+              id,
+              name: f.name,
+              email: f.email,
+              identifier: f.identifier || `FAC-${count + 1}`,
+              role: (assignedRole === 'class_teacher' ? 'class_teacher' : 'teacher') as any,
+              department,
+              status: 'active',
+              phone: f.phone || '+91 98450 00000',
+              createdAt: new Date().toISOString(),
+              assignedClass: f.assignedClass || 'Unassigned',
+              assignedClassId: f.assignedClassId || '',
+            }
+          ];
+        }
+        return prev;
+      });
+
+      if (assignedRole === 'class_teacher') {
+        setClassTeachers(prev => {
+          if (!prev.some(ct => ct.email.toLowerCase() === f.email.toLowerCase())) {
+            return [
+              ...prev,
+              {
+                id,
+                name: f.name,
+                email: f.email,
+                phone: f.phone || '+91 98450 00000',
+                collegeId: 'col-1',
+                collegeName: 'Engineering College',
+                department,
+                assignedClass: f.assignedClass || 'Unassigned',
+                assignedClassId: f.assignedClassId || '',
+                totalStudents: 0,
+                status: 'active',
+              }
+            ];
+          }
+          return prev;
+        });
+      } else {
+        setSubjectTeachers(prev => {
+          if (!prev.some(st => st.email.toLowerCase() === f.email.toLowerCase())) {
+            return [
+              ...prev,
+              {
+                id,
+                name: f.name,
+                email: f.email,
+                phone: f.phone || '+91 98450 00000',
+                collegeId: 'col-1',
+                collegeName: 'Engineering College',
+                department,
+                assignedSubjects: [],
+                status: 'active',
+              }
+            ];
+          }
+          return prev;
+        });
+      }
+
+      count++;
+    }
+
+    showToast(`Bulk imported ${count} faculty members successfully`, 'success');
+    addAuditLog('Bulk Faculty Import', `${count} Faculty`, `Imported ${count} faculty members via CSV/Excel.`, 'success');
+    return { imported: count, errors };
+  };
+
+  const transferStudentClassroom = async (studentId: string, targetClassroomId: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const targetClass = classes.find(c => c.id === targetClassroomId);
+      if (!targetClass) {
+        showToast('Target classroom not found', 'error');
+        return { success: false, error: 'Target classroom not found' };
+      }
+
+      if (isSupabaseConfigured) {
+        const res = await supabaseTransferStudentClassroom(studentId, targetClassroomId);
+        if (res.error) {
+          showToast(`Transfer failed: ${res.error}`, 'error');
+          return { success: false, error: res.error };
+        }
+      }
+
+      setStudents(prev =>
+        prev.map(s => {
+          if (s.id === studentId) {
+            return {
+              ...s,
+              classId: targetClass.id,
+              className: targetClass.name,
+              semester: targetClass.semester,
+              section: targetClass.section,
+              branch: targetClass.department || s.branch,
+              mentorName: targetClass.classTeacherName || s.mentorName,
+            };
+          }
+          return s;
+        })
+      );
+
+      showToast(`Student transferred to ${targetClass.name}`, 'success');
+      addAuditLog('Student Classroom Transfer', `${targetClass.name}`, `Transferred student ${studentId} to ${targetClass.name}.`, 'success');
+      return { success: true };
+    } catch (err: any) {
+      showToast(err.message || 'Error transferring student', 'error');
+      return { success: false, error: err.message };
+    }
+  };
+
+  const promoteClassroomStudents = async (sourceClassroomId: string, targetSemester: number, targetClassroomId?: string): Promise<{ success: boolean; promotedCount: number; error?: string }> => {
+    try {
+      let count = 0;
+      if (isSupabaseConfigured) {
+        const res = await supabasePromoteClassroomStudents(sourceClassroomId, targetSemester, targetClassroomId);
+        if (res.error) {
+          showToast(`Promotion failed: ${res.error}`, 'error');
+          return { success: false, promotedCount: 0, error: res.error };
+        }
+        count = res.data?.promoted_count || 0;
+      }
+
+      const targetClass = targetClassroomId ? classes.find(c => c.id === targetClassroomId) : undefined;
+
+      setStudents(prev =>
+        prev.map(s => {
+          if (s.classId === sourceClassroomId) {
+            count++;
+            return {
+              ...s,
+              semester: targetSemester,
+              classId: targetClass ? targetClass.id : s.classId,
+              className: targetClass ? targetClass.name : `${targetSemester}th Sem ${s.branch} - Sec ${s.section || 'A'}`,
+              section: targetClass ? targetClass.section : s.section,
+            };
+          }
+          return s;
+        })
+      );
+
+      showToast(`Successfully promoted ${count} students to Semester ${targetSemester}`, 'success');
+      addAuditLog('Semester Promotion', `Sem ${targetSemester}`, `Promoted ${count} students from classroom to Semester ${targetSemester}.`, 'success');
+      return { success: true, promotedCount: count };
+    } catch (err: any) {
+      showToast(err.message || 'Promotion error', 'error');
+      return { success: false, promotedCount: 0, error: err.message };
+    }
+  };
+
+  const rolloverAcademicYear = async (newAcademicYear: string, semesterType: 'ODD' | 'EVEN'): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const updatedConfig: AcademicConfig = {
+        ...academicConfig,
+        academicYear: newAcademicYear,
+        semesterType,
+      };
+      const res = await updateAcademicConfig(updatedConfig);
+      if (!res.success) {
+        return { success: false, error: res.error };
+      }
+      showToast(`Academic Year rolled over to ${newAcademicYear} (${semesterType} Semester)`, 'success');
+      addAuditLog('Academic Year Rollover', `${newAcademicYear} (${semesterType})`, `Rolled over institutional calendar to ${newAcademicYear}.`, 'success');
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  };
+
+  const resolveCorrectionRequestWithLedger = async (requestId: string, decision: 'approved' | 'rejected', note: string, applyToLedger: boolean = true): Promise<{ success: boolean; error?: string }> => {
+    try {
+      if (isSupabaseConfigured) {
+        const res = await supabaseRespondAndApplyCorrectionRequest(requestId, decision, note, applyToLedger);
+        if (res.error) {
+          showToast(`Adjudication failed: ${res.error}`, 'error');
+          return { success: false, error: res.error };
+        }
+      }
+
+      setCorrectionRequests(prev =>
+        prev.map(r => {
+          if (r.id === requestId) {
+            return {
+              ...r,
+              status: decision,
+              reviewedAt: new Date().toISOString(),
+              resolutionNote: note,
+            };
+          }
+          return r;
+        })
+      );
+
+      // If approved and applied to ledger in local state
+      if (decision === 'approved' && applyToLedger) {
+        const req = correctionRequests.find(r => r.id === requestId);
+        if (req && req.requestType === 'attendance') {
+          setStudents(prev =>
+            prev.map(s => {
+              if (s.id === req.studentId) {
+                const isPresent = ['present', 'p', '1'].includes(req.requestedValue.toLowerCase());
+                const newAttended = isPresent ? s.totalClassesAttended + 1 : Math.max(0, s.totalClassesAttended - 1);
+                const newTotal = s.totalClassesHeld || 100;
+                const newPct = Math.round((newAttended / newTotal) * 1000) / 10;
+                return {
+                  ...s,
+                  totalClassesAttended: newAttended,
+                  overallAttendance: newPct,
+                };
+              }
+              return s;
+            })
+          );
+        }
+      }
+
+      showToast(`Discrepancy request ${decision.toUpperCase()} successfully`, decision === 'approved' ? 'success' : 'warning');
+      addAuditLog('Correction Adjudicated', `Request ${requestId}`, `Status set to ${decision}. Ledger sync: ${applyToLedger ? 'Yes' : 'No'}.`, 'success');
+      return { success: true };
+    } catch (err: any) {
+      showToast(err.message || 'Error adjudicating request', 'error');
+      return { success: false, error: err.message };
+    }
+  };
+
+  const updateStudentGuardian = async (studentId: string, guardianData: {
+    guardianName?: string;
+    guardianPhone?: string;
+    guardianEmail?: string;
+    guardianRelation?: string;
+    preferredContactMethod?: 'in_app' | 'email' | 'sms' | 'whatsapp';
+    guardianAlertThreshold?: number;
+  }): Promise<{ success: boolean; error?: string }> => {
+    try {
+      if (isSupabaseConfigured) {
+        const res = await supabaseUpdateStudentProfileExtended(studentId, {
+          guardianName: guardianData.guardianName,
+          guardianPhone: guardianData.guardianPhone,
+          guardianEmail: guardianData.guardianEmail,
+          guardianRelation: guardianData.guardianRelation,
+          preferredContactMethod: guardianData.preferredContactMethod,
+          guardianAlertThreshold: guardianData.guardianAlertThreshold,
+        });
+        if (res.error) {
+          showToast(`Failed updating guardian: ${res.error}`, 'error');
+          return { success: false, error: res.error };
+        }
+      }
+
+      setStudents(prev =>
+        prev.map(s => {
+          if (s.id === studentId) {
+            return {
+              ...s,
+              ...guardianData,
+            };
+          }
+          return s;
+        })
+      );
+
+      showToast('Guardian contact details updated', 'success');
+      addAuditLog('Guardian Updated', `Student ${studentId}`, 'Updated guardian contact info & alert preferences.', 'info');
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -3410,6 +5131,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logout,
         isPasswordRecovery,
         setIsPasswordRecovery,
+        mustChangePassword,
+        passwordSetupMode,
+        setPasswordSetupMode,
+        authCallbackError,
+        clearAuthCallbackError,
         requestPasswordReset,
         updatePassword,
         refreshData,
@@ -3459,6 +5185,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateCollege,
         toggleCollegeStatus,
         addStudent,
+        enrollExistingStudent,
         updateStudent,
         deleteStudent,
         addClassTeacher,
@@ -3490,15 +5217,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleClassTeacherStatus,
         addAuditLog,
         allSubjectAllocations,
+        teachingRequests,
         createClassroom,
+        updateClassroom,
         createSubject,
+        updateSubject,
+        deleteSubject,
         adminAssignSubjectTeacher: handleAdminAssignSubjectTeacher,
         adminRemoveSubjectTeacher: handleAdminRemoveSubjectTeacher,
+        pendingTeachingRequests,
+        respondToTeachingRequest,
         subjectConfigs,
         assessmentHistory,
         getSubjectConfig,
         updateSubjectConfig,
-        resetSubjectConfig
+        resetSubjectConfig,
+        timetables,
+        upsertTimetableEntry,
+        deleteTimetableEntry,
+        bulkImportStudents,
+        bulkImportFaculty,
+        transferStudentClassroom,
+        promoteClassroomStudents,
+        rolloverAcademicYear,
+        resolveCorrectionRequestWithLedger,
+        updateStudentGuardian
       }}
     >
       {children}

@@ -34,12 +34,20 @@ import {
   Loader2,
   RefreshCw,
   Edit,
-  Plus
+  Trash2,
+  Plus,
+  UserPlus
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
+import { DepartmentSelectField } from '../../common/DepartmentSelectField';
+import { EditSubjectModal, DeleteSubjectModal, SubjectEditTarget } from '../../common/SubjectEditDeleteModals';
 import { Student, CorrectionRequest, TeacherCourse } from '../../../types/academic';
 import { detectIAPerformanceDeclines } from '../../../lib/attendance-intelligence';
 import { AnnouncementsView } from '../../announcements/AnnouncementsView';
+import { ChangePasswordCard } from '../../common/ChangePasswordCard';
+import { TemporaryPasswordFields } from '../../common/TemporaryPasswordFields';
+import { EnrollExistingStudentPanel } from '../../common/EnrollExistingStudentPanel';
+import { validateStrongPassword } from '../../../lib/supabase/auth';
 import {
   updateProfile as supabaseUpdateProfile,
   listSubjectAttendance,
@@ -58,10 +66,15 @@ import {
   AssignmentMarkInsert
 } from '../../../lib/supabase';
 import { dbCorrectionRequestToFrontend } from '../../../lib/mappers';
+import { FilterToolbar } from '../../ui/FilterToolbar';
+import { UserAvatar } from '../../ui/UserAvatar';
+import { SubjectTeachingWorkspace } from '../../common/SubjectTeachingWorkspace';
+import { TeachingRequestsPanel } from '../../common/TeachingRequestsPanel';
 
 type MainSection =
   | 'dashboard'
   | 'my-classes-subjects'
+  | 'student-directory'
   | 'academic-management'
   | 'settings';
 
@@ -74,6 +87,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     currentPage,
     setCurrentPage,
     students,
+    addStudent,
     alerts,
     correctionRequests,
     resolveCorrectionRequest,
@@ -95,6 +109,8 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     teacherCourses,
     teacherClassrooms,
     teacherStudents,
+    updateSubject,
+    deleteSubject,
     currentUser,
     isSupabaseConfigured,
     isLoadingData,
@@ -102,6 +118,11 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     refreshData,
     refreshCurrentUserProfile,
     logout,
+    timetables,
+    allSubjectAllocations,
+    teachingRequests,
+    pendingTeachingRequests,
+    respondToTeachingRequest,
   } = useApp();
 
   const isLive = isSupabaseConfigured && Boolean(currentUser?.id);
@@ -113,18 +134,44 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
 
   const facultyId = isSupabaseConfigured && currentUser
     ? currentUser.profile?.usn || (currentUser.id ? currentUser.id.slice(0, 8).toUpperCase() : 'FAC-N/A')
-    : 'RVCE-FAC-048';
+    : 'JCET-FAC-048';
 
   const department = isSupabaseConfigured && currentUser
     ? currentUser.profile?.department || 'Department of Computer Science & Engineering'
     : 'Department of Computer Science & Engineering';
 
   const collegeName = isSupabaseConfigured && currentUser
-    ? currentUser.profile?.college || 'R.V. College of Engineering (RVCE), Bengaluru'
-    : 'R.V. College of Engineering (RVCE), Bengaluru';
+    ? currentUser.profile?.college || 'Jain College of Engineering and Technology, Hubli (JCET)'
+    : 'Jain College of Engineering and Technology, Hubli (JCET)';
 
-  // Dynamic course allotments
-  const assignedSubjects = teacherCourses;
+  // Dynamic course allotments (deduplicated by classroom + subject)
+  const assignedSubjects = useMemo(() => {
+    const seen = new Set<string>();
+    return teacherCourses.filter((c) => {
+      const key = `${c.classId}::${(c.code || c.subjectId || '').trim().toUpperCase()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [teacherCourses]);
+
+  // Subject Teacher student creation & enrollment modal state
+  const [editingSubject, setEditingSubject] = useState<SubjectEditTarget | null>(null);
+  const [deletingSubject, setDeletingSubject] = useState<SubjectEditTarget | null>(null);
+  const [isSubjectActionLoading, setIsSubjectActionLoading] = useState(false);
+  const [isTeacherStudentModalOpen, setIsTeacherStudentModalOpen] = useState(false);
+  const [teacherStudentTab, setTeacherStudentTab] = useState<'create' | 'enroll'>('create');
+  const [isCreatingTeacherStudent, setIsCreatingTeacherStudent] = useState(false);
+  const [teacherStudentForm, setTeacherStudentForm] = useState({
+    name: '',
+    usn: '',
+    email: '',
+    phone: '+91 98450 00000',
+    department: 'Computer Science & Engineering (CSE)',
+    classId: '',
+    password: '',
+    confirmPassword: '',
+  });
 
   // Active Subject Selection (dynamically points to first available course or safe fallback)
   const [selectedSubject, setSelectedSubject] = useState<TeacherCourse>(() => {
@@ -152,7 +199,23 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
 
   // Tab State for Grouped Menus
   const [classesSubjectsTab, setClassesSubjectsTab] = useState<'classes' | 'directory'>('classes');
-  const [academicMgmtTab, setAcademicMgmtTab] = useState<'attendance' | 'ia-marks' | 'assignment-marks' | 'corrections'>('attendance');
+  const [selectedClassDetail, setSelectedClassDetail] = useState<TeacherCourse | null>(null);
+  const [workspaceInitialSelection, setWorkspaceInitialSelection] = useState<{
+    courseId: string;
+    tab: 'overview' | 'attendance' | 'ia' | 'assignments' | 'reports';
+    nonce: number;
+  } | null>(null);
+  const openCourseWorkspace = (
+    course: TeacherCourse,
+    tab: 'overview' | 'attendance' | 'ia' | 'assignments' | 'reports'
+  ) => {
+    setSelectedSubject(course);
+    setCurrentPage('academic-management');
+    setAcademicMgmtTab('workspaces');
+    setWorkspaceInitialSelection({ courseId: course.id, tab, nonce: Date.now() });
+  };
+  const [academicMgmtTab, setAcademicMgmtTab] = useState<'workspaces' | 'attendance' | 'ia-marks' | 'assignment-marks' | 'corrections' | 'timetable'>('workspaces');
+  const [teacherTimetableDayFilter, setTeacherTimetableDayFilter] = useState<'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday'>('Monday');
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
   // Guard against deleted routes and sync valid internal tabs
@@ -162,15 +225,24 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     } else if (currentPage === 'student-directory') {
       setClassesSubjectsTab('directory');
     } else if (currentPage === 'attendance') {
-      setAcademicMgmtTab('attendance');
+      setAcademicMgmtTab('workspaces');
+      if (selectedSubject.id && selectedSubject.id !== 'default') {
+        setWorkspaceInitialSelection({ courseId: selectedSubject.id, tab: 'attendance', nonce: Date.now() });
+      }
     } else if (currentPage === 'ia-marks') {
-      setAcademicMgmtTab('ia-marks');
+      setAcademicMgmtTab('workspaces');
+      if (selectedSubject.id && selectedSubject.id !== 'default') {
+        setWorkspaceInitialSelection({ courseId: selectedSubject.id, tab: 'ia', nonce: Date.now() });
+      }
     } else if (currentPage === 'assignments' || currentPage === 'assignment-marks') {
-      setAcademicMgmtTab('assignment-marks');
+      setAcademicMgmtTab('workspaces');
+      if (selectedSubject.id && selectedSubject.id !== 'default') {
+        setWorkspaceInitialSelection({ courseId: selectedSubject.id, tab: 'assignments', nonce: Date.now() });
+      }
     } else if (currentPage === 'correction-requests') {
       setAcademicMgmtTab('corrections');
     }
-  }, [currentPage, setCurrentPage]);
+  }, [currentPage, setCurrentPage, selectedSubject.id]);
 
   // Filtered items based on teacher's subjects
   const teacherAlerts = alerts.filter(a => a.subjectCode === '21CS52' || a.subjectCode === '21CSL57');
@@ -228,7 +300,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
   const [studentAttendanceMap, setStudentAttendanceMap] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = {};
     students.filter(s => s.classId === 'cls-1').forEach(s => {
-      map[s.id] = s.usn !== '1RV22CS086'; // Everyone present except Karthik by default
+      map[s.id] = s.usn !== '2JH22CS086'; // Everyone present except Karthik by default
     });
     return map;
   });
@@ -379,6 +451,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
 
   // Filtered Students for the directory
   const [directoryClassFilter, setDirectoryClassFilter] = useState<string>('all');
+  const [directorySortBy, setDirectorySortBy] = useState<'name_asc' | 'name_desc' | 'usn_asc' | 'attendance_desc' | 'attendance_asc'>('name_asc');
   const displayStudents = isSupabaseConfigured
     ? (directoryClassFilter === 'all'
         ? teacherStudents
@@ -387,9 +460,17 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
         ? classAStudents
         : students.filter((s) => s.classId === directoryClassFilter));
 
-  const filteredStudents = displayStudents.filter((s) =>
-    searchTerm ? (s.name.toLowerCase().includes(searchTerm.toLowerCase()) || s.usn.toLowerCase().includes(searchTerm.toLowerCase())) : true
-  );
+  const filteredStudents = displayStudents
+    .filter((s) =>
+      searchTerm ? (s.name.toLowerCase().includes(searchTerm.toLowerCase()) || s.usn.toLowerCase().includes(searchTerm.toLowerCase())) : true
+    )
+    .sort((a, b) => {
+      if (directorySortBy === 'name_desc') return b.name.localeCompare(a.name);
+      if (directorySortBy === 'usn_asc') return a.usn.localeCompare(b.usn);
+      if (directorySortBy === 'attendance_desc') return b.overallAttendance - a.overallAttendance;
+      if (directorySortBy === 'attendance_asc') return a.overallAttendance - b.overallAttendance;
+      return a.name.localeCompare(b.name);
+    });
 
   // Live Attendance State
   const [subjectAttendanceRecords, setSubjectAttendanceRecords] = useState<AttendanceRecordRow[]>([]);
@@ -788,7 +869,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     } else {
       const map: Record<string, boolean> = {};
       currentCourseStudents.forEach((s) => {
-        map[s.id] = s.usn !== '1RV22CS086';
+        map[s.id] = s.usn !== '2JH22CS086';
       });
       setStudentAttendanceMap(map);
     }
@@ -986,6 +1067,26 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     }
   };
 
+  const handleExportAssignmentMarksCSV = () => {
+    const headers = ['USN', 'Student Name', 'Assignment Title', 'Marks Obtained', 'Max Marks', 'Status'];
+    const rows = currentCourseStudents.map((s) => {
+      const val = localAssignmentMarksInput[s.id] ?? '';
+      const status = val !== '' ? 'Graded' : 'Pending Evaluation';
+      return `"${s.usn}","${s.name}","${currentAssignmentInfo.title}","${val}","${assignmentMaxMarks}","${status}"`;
+    });
+    const csvContent = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `${selectedSubject.code}_Assignment_${selectedAssignmentNo}_Marks.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`Exported "${currentAssignmentInfo.title}" marks ledger to CSV`, 'success');
+  };
+
   const handleSaveAllAssignmentMarks = async () => {
     if (!isSupabaseConfigured) {
       handleSaveAssignmentMarks();
@@ -1103,17 +1204,17 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     if (isLive) {
       setIsSubmittingResolution(true);
       try {
-        const { error } = await respondToCorrectionRequest(selectedDispute.id, action, note);
+        const { error } = await respondToCorrectionRequest(selectedDispute.id, action, note, true);
         if (error) {
           showToast(`Adjudication Failed: ${error}`, 'error');
           setIsSubmittingResolution(false);
           return;
         }
         showToast(
-          `Dispute #${selectedDispute.id.slice(0, 8)} ${action}. ${action === 'approved' ? 'Remember to record the updated attendance or marks in the ledger.' : ''}`,
+          `Dispute #${selectedDispute.id.slice(0, 8)} ${action}. ${action === 'approved' ? 'Attendance ledger automatically updated.' : ''}`,
           action === 'approved' ? 'success' : 'info'
         );
-        logActivity('Correction Resolved', teacherName, 'Subject Teacher', `${action.toUpperCase()} dispute for ${selectedDispute.studentName}`);
+        logActivity('Correction Resolved', teacherName, 'Subject Teacher', `${action.toUpperCase()} dispute with ledger sync for ${selectedDispute.studentName}`);
         setSelectedDispute(null);
         setDisputeResolutionText('');
         await loadLiveTeacherCorrections();
@@ -1133,8 +1234,10 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
 
   // Determine current active section
   const currentSection: MainSection =
-    currentPage === 'my-classes-subjects' || currentPage === 'student-directory'
+    currentPage === 'my-classes-subjects'
       ? 'my-classes-subjects'
+      : currentPage === 'student-directory'
+      ? 'student-directory'
       : currentPage === 'academic-management' || ['attendance', 'ia-marks', 'assignments', 'assignment-marks', 'correction-requests'].includes(currentPage)
       ? 'academic-management'
       : ['settings', 'settings-profile', 'profile'].includes(currentPage)
@@ -1144,869 +1247,730 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
   /* =========================================================================================
      PAGE 1: DASHBOARD
   ========================================================================================= */
-  const renderDashboard = () => (
-    <div className="space-y-4">
-      {/* Welcome Header */}
-      <div className="bg-white border border-slate-200/90 rounded-xl p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-0.5 min-w-0">
-          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-            <span className="font-semibold text-slate-900">Faculty Instructor</span>
-            <span aria-hidden="true">·</span>
-            <span>{department}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono text-slate-700">
-              {assignedSubjects.length > 0
-                ? Array.from(new Set(assignedSubjects.map((s) => s.code))).join(' & ')
-                : 'No Courses Allotted'}
-            </span>
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-            Welcome, {teacherName}
-          </h1>
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span>{assignedSubjects.length} Teaching {assignedSubjects.length === 1 ? 'Batch' : 'Batches'}</span>
-            <span aria-hidden="true">·</span>
-            <span>{isSupabaseConfigured ? teacherStudents.length : 126} Students</span>
-            <span aria-hidden="true">·</span>
-            <span>Attendance: <strong className="font-mono text-emerald-600">{activeTotalSessions > 0 ? `${activeOverallRate}% Avg` : (isSupabaseConfigured ? 'No sessions' : '81.4% Avg')}</strong></span>
-          </div>
-        </div>
+  const renderDashboard = () => {
+    const todayWeekday = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
+      new Date().getDay()
+    ];
+    const todaysClasses = timetables
+      .filter((t) => {
+        if (t.dayOfWeek !== todayWeekday) return false;
+        if (isSupabaseConfigured) {
+          return (
+            Boolean(currentUser?.id && t.teacherId === currentUser.id) &&
+            assignedSubjects.some((c) => c.subjectId === t.subjectId && c.classId === t.classroomId)
+          );
+        }
+        return (
+          t.teacherId === currentUser?.id ||
+          (teacherName.trim().length > 0 &&
+            (t.teacherName || '').toLowerCase().includes(teacherName.trim().toLowerCase())) ||
+          assignedSubjects.some((c) => c.subjectId === t.subjectId && c.classId === t.classroomId)
+        );
+      })
+      .sort((a, b) => a.periodNumber - b.periodNumber || a.startTime.localeCompare(b.startTime));
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {assignedSubjects.length > 1 && (
-            <select
-              value={selectedSubject.id}
-              onChange={(e) => {
-                const found = assignedSubjects.find((s) => s.id === e.target.value);
-                if (found) setSelectedSubject(found);
-              }}
-              className="bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-slate-900 cursor-pointer"
-              title="Switch Active Course Scope"
-            >
-              {assignedSubjects.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} · {c.className}
-                </option>
-              ))}
-            </select>
-          )}
+    return (
+      <div className="space-y-4">
+        <TeachingRequestsPanel
+          requests={pendingTeachingRequests}
+          onRespond={respondToTeachingRequest}
+        />
 
-          <button
-            onClick={() => openTakeAttendanceModal()}
-            className="bg-slate-900 text-white hover:bg-slate-800 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <CalendarCheck size={14} /> Attendance
-          </button>
-          <button
-            onClick={() => {
-              setCurrentPage('academic-management');
-              setAcademicMgmtTab('ia-marks');
-            }}
-            className="bg-blue-600 text-white hover:bg-blue-700 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <Award size={14} /> IA Marks
-          </button>
-          <button
-            onClick={() => {
-              setCurrentPage('academic-management');
-              setAcademicMgmtTab('assignment-marks');
-            }}
-            className="bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 border border-slate-200 shadow-2xs cursor-pointer"
-          >
-            <ClipboardList size={14} /> Assignments
-          </button>
-        </div>
-      </div>
-
-      {/* 5 Compact Metric Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-        <div
-          onClick={() => {
-            setCurrentPage('my-classes-subjects');
-            setClassesSubjectsTab('classes');
-          }}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Batches</span>
-            <div className="p-1 rounded bg-blue-50 text-blue-600">
-              <BookOpen size={13} />
-            </div>
-          </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-            {assignedSubjects.length} {assignedSubjects.length === 1 ? 'Batch' : 'Batches'}
-          </div>
-          <p className="text-[10px] text-slate-400 font-medium mt-0.5">
-            {isSupabaseConfigured ? teacherStudents.length : 126} Enrolled
-          </p>
-        </div>
-
-        <div
-          onClick={() => openTakeAttendanceModal()}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Attendance</span>
-            <div className="p-1 rounded bg-emerald-50 text-emerald-600">
-              <CalendarCheck size={13} />
-            </div>
-          </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-            {activeTotalSessions > 0 ? `${activeOverallRate}%` : (isSupabaseConfigured ? 'No Sessions' : '81.4%')}
-          </div>
-          <p className="text-[10px] text-emerald-600 font-medium mt-0.5">
-            {isSupabaseConfigured
-              ? (activeTotalSessions > 0 ? `${activeTotalSessions} sessions held` : 'Pending first lecture')
-              : 'Above 75% Cutoff'}
-          </p>
-        </div>
-
-        <div
-          onClick={() => {
-            setCurrentPage('academic-management');
-            setAcademicMgmtTab('ia-marks');
-          }}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">CIE Marks</span>
-            <div className="p-1 rounded bg-purple-50 text-purple-600">
-              <Award size={13} />
-            </div>
-          </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-            {isSupabaseConfigured
-              ? (liveCIEMetrics.hasData ? `${liveCIEMetrics.percent}%` : 'Pending')
-              : '74.2%'}
-          </div>
-          <p className="text-[10px] text-slate-400 font-medium mt-0.5">
-            {isSupabaseConfigured
-              ? (liveCIEMetrics.hasData ? `Avg: ${liveCIEMetrics.avgMarks} / ${liveCIEMetrics.maxMarks}m` : 'No marks entered')
-              : 'Avg: 22.3 / 30m'}
-          </p>
-        </div>
-
-        <div
-          onClick={() => {
-            setCurrentPage('my-classes-subjects');
-            setClassesSubjectsTab('directory');
-          }}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Shortages</span>
-            <div className={`p-1 rounded ${isSupabaseConfigured && activeShortageStudents.length === 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
-              <AlertCircle size={13} />
-            </div>
-          </div>
-          <div className={`text-xl font-bold font-mono tabular-nums ${isSupabaseConfigured && activeShortageStudents.length === 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-            {isSupabaseConfigured ? `${activeShortageStudents.length} Students` : `${teacherAlerts.length} Students`}
-          </div>
-          <p className={`text-[10px] font-medium mt-0.5 ${isSupabaseConfigured && activeShortageStudents.length === 0 ? 'text-emerald-600' : 'text-rose-700'}`}>
-            {isSupabaseConfigured
-              ? (activeShortageStudents.length === 0 ? 'All ≥ 75% Cutoff' : `< 75% in ${selectedSubject.code}`)
-              : '< 75% in 21CS52'}
-          </p>
-        </div>
-
-        <div
-          onClick={() => {
-            setCurrentPage('academic-management');
-            setAcademicMgmtTab('ia-marks');
-          }}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs col-span-2 sm:col-span-1 cursor-pointer hover:border-slate-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Pending Tasks</span>
-            <div className="p-1 rounded bg-amber-50 text-amber-600">
-              <Clock size={13} />
-            </div>
-          </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">
-            {livePendingTasks.count} {livePendingTasks.count === 1 ? 'Item' : 'Items'}
-          </div>
-          <p className="text-[10px] text-amber-700 font-medium mt-0.5">
-            {livePendingTasks.label}
-          </p>
-        </div>
-      </div>
-
-      {/* Attendance Compliance Breakdown & Visual Stacked Bar */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200/90 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-          <div>
-            <h3 className="font-bold text-slate-900 uppercase tracking-wider text-xs flex items-center gap-1.5">
-              <CalendarCheck size={14} className="text-blue-600" />
-              Attendance Compliance Breakdown — {selectedSubject.code} ({selectedSubject.className})
-            </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              VTU 75% Examination Eligibility Distribution across {currentCourseStudents.length} enrolled students
-            </p>
-          </div>
-          <button
-            onClick={() => {
-              setCurrentPage('academic-management');
-              setAcademicMgmtTab('attendance');
-            }}
-            className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 self-start sm:self-auto cursor-pointer"
-          >
-            Manage Register <ChevronRight size={12} />
-          </button>
-        </div>
-
-        {/* Visual Stacked Progress Bar */}
-        <div className="h-3 w-full bg-slate-100 rounded-full flex overflow-hidden">
-          {liveAttendanceCompliance.hasSessions ? (
-            <>
-              <div
-                style={{
-                  width: `${liveAttendanceCompliance.total > 0 ? (liveAttendanceCompliance.safe / liveAttendanceCompliance.total) * 100 : 0}%`,
-                }}
-                className="bg-emerald-500 h-full transition-all"
-                title={`Eligible (≥ 80%): ${liveAttendanceCompliance.safe} students`}
-              />
-              <div
-                style={{
-                  width: `${liveAttendanceCompliance.total > 0 ? (liveAttendanceCompliance.warning / liveAttendanceCompliance.total) * 100 : 0}%`,
-                }}
-                className="bg-amber-400 h-full transition-all"
-                title={`Warning (75–79%): ${liveAttendanceCompliance.warning} students`}
-              />
-              <div
-                style={{
-                  width: `${liveAttendanceCompliance.total > 0 ? (liveAttendanceCompliance.critical / liveAttendanceCompliance.total) * 100 : 0}%`,
-                }}
-                className="bg-rose-500 h-full transition-all"
-                title={`Critical Shortage (< 75%): ${liveAttendanceCompliance.critical} students`}
-              />
-              {liveAttendanceCompliance.unrecorded > 0 && (
-                <div
-                  style={{
-                    width: `${liveAttendanceCompliance.total > 0 ? (liveAttendanceCompliance.unrecorded / liveAttendanceCompliance.total) * 100 : 0}%`,
-                  }}
-                  className="bg-slate-300 h-full transition-all"
-                  title={`Unrecorded: ${liveAttendanceCompliance.unrecorded} students`}
-                />
-              )}
-            </>
-          ) : (
-            <div className="w-full bg-slate-100 h-full flex items-center justify-center text-[10px] font-semibold text-slate-400">
-              No Attendance Sessions Recorded Yet
-            </div>
-          )}
-        </div>
-
-        {/* Compact Legend & Stats */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-          <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-100 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-emerald-500 shrink-0" />
-              <span className="font-semibold text-emerald-900">Safe (≥ 80%)</span>
-            </div>
-            <div className="flex items-center gap-1.5 font-bold text-emerald-800">
-              <span>{liveAttendanceCompliance.safe}</span>
-              <span className="text-[10px] text-emerald-600">
-                ({liveAttendanceCompliance.total > 0 ? Math.round((liveAttendanceCompliance.safe / liveAttendanceCompliance.total) * 100) : 0}%)
-              </span>
-            </div>
-          </div>
-
-          <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-100 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-amber-500 shrink-0" />
-              <span className="font-semibold text-amber-900">Warning (75–79%)</span>
-            </div>
-            <div className="flex items-center gap-1.5 font-bold text-amber-800">
-              <span>{liveAttendanceCompliance.warning}</span>
-              <span className="text-[10px] text-amber-600">
-                ({liveAttendanceCompliance.total > 0 ? Math.round((liveAttendanceCompliance.warning / liveAttendanceCompliance.total) * 100) : 0}%)
-              </span>
-            </div>
-          </div>
-
-          <div className="p-2.5 rounded-lg bg-rose-50/70 border border-rose-100 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-rose-500 shrink-0" />
-              <span className="font-semibold text-rose-900">Critical (&lt; 75%)</span>
-            </div>
-            <div className="flex items-center gap-1.5 font-bold text-rose-800">
-              <span>{liveAttendanceCompliance.critical}</span>
-              <span className="text-[10px] text-rose-600">
-                ({liveAttendanceCompliance.total > 0 ? Math.round((liveAttendanceCompliance.critical / liveAttendanceCompliance.total) * 100) : 0}%)
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Assigned Subjects Compact Grid */}
-      <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200/90 shadow-xs space-y-3">
-        <div className="flex items-center justify-between text-xs">
-          <h2 className="font-bold text-slate-900 uppercase tracking-wider text-xs flex items-center gap-1.5">
-            <Layers size={14} className="text-blue-600" /> Assigned Teaching Courses
-          </h2>
-          <button
-            onClick={() => {
-              setCurrentPage('my-classes-subjects');
-              setClassesSubjectsTab('classes');
-            }}
-            className="font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
-          >
-            All Courses ({assignedSubjects.length}) <ChevronRight size={12} />
-          </button>
-        </div>
-
-        {assignedSubjects.length === 0 ? (
-          <div className="p-8 text-center bg-slate-50 border border-dashed border-slate-200 rounded-xl space-y-1">
-            <BookOpen size={24} className="mx-auto text-slate-400 mb-1" />
-            <p className="text-xs font-bold text-slate-700">No Courses Currently Allotted</p>
-            <p className="text-[11px] text-slate-400">You have not been assigned as instructor to any subject sections yet.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {assignedSubjects.map((sub, idx) => (
-            <div
-              key={idx}
-              className="p-3.5 rounded-lg border border-slate-200/90 hover:border-slate-300 transition-colors bg-slate-50/40 flex flex-col justify-between space-y-2.5"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-slate-900 text-white font-mono">
-                    {sub.code}
-                  </span>
-                  <span className="text-[10.5px] font-medium text-slate-600">
-                    {sub.credits} Credits · {sub.code.includes('L') ? 'Lab' : 'Theory'}
-                  </span>
-                </div>
-                <h3 className="font-bold text-xs text-slate-900 line-clamp-1">{sub.name}</h3>
-                <p className="text-xs text-blue-700 font-medium">{sub.className} · {sub.studentsCount} Students</p>
+        {/* Instructor Banner & 4 Compact Navigation Cards (matching Class Teacher Cockpit) */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
+                <span className="font-semibold text-slate-900">Subject Faculty</span>
+                <span aria-hidden="true">·</span>
+                <span>{department}</span>
               </div>
-
-              <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between text-xs">
-                <button
-                  onClick={() => {
-                    setCurrentPage('my-classes-subjects');
-                    setClassesSubjectsTab('directory');
-                  }}
-                  className="text-slate-500 hover:text-slate-900 font-medium flex items-center gap-1"
-                >
-                  <Users size={12} /> Roster
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedSubject(sub);
-                    openTakeAttendanceModal();
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px] transition-colors shadow-2xs"
-                >
-                  Attendance
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-        )}
-      </div>
-
-      {/* Dual Grid: Watchlist & Dispute Queries */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Attendance Watchlist */}
-        <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200/90 shadow-xs space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-            <div className="flex items-center gap-1.5">
-              <AlertCircle size={15} className="text-rose-600" />
-              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Attendance Watchlist ({selectedSubject.code})
+              <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900">
+                Welcome, {teacherName}
               </h2>
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {assignedSubjects.length > 0 ? (
+                  assignedSubjects.map((sub) => (
+                    <span
+                      key={sub.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200"
+                    >
+                      <span className="font-mono">{sub.code}</span>
+                      <span>·</span>
+                      <span>{sub.className}</span>
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-slate-400 font-medium">No accepted subject allocations yet</span>
+                )}
+              </div>
             </div>
-            <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
-              {isSupabaseConfigured ? activeShortageStudents.length : teacherAlerts.length} Below 75%
-            </span>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openTakeAttendanceModal()}
+                className="bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <CalendarCheck size={14} /> Mark Attendance
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedSubject.id && selectedSubject.id !== 'default') {
+                    openCourseWorkspace(selectedSubject, 'ia');
+                  } else {
+                    setCurrentPage('academic-management');
+                    setAcademicMgmtTab('workspaces');
+                  }
+                }}
+                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Award size={14} /> Enter IA Marks
+              </button>
+            </div>
           </div>
 
-          <div className="divide-y divide-slate-100">
-            {isSupabaseConfigured ? (
-              activeShortageStudents.length === 0 ? (
-                <div className="text-center py-6 text-slate-400">
-                  <CheckCircle2 size={24} className="mx-auto text-emerald-500 mb-1" />
-                  <p className="text-xs font-bold text-slate-700">No attendance shortages detected</p>
-                  <p className="text-[11px] text-slate-400">All enrolled students in {selectedSubject.code} maintain ≥75% attendance</p>
-                </div>
-              ) : (
-                activeShortageStudents.map((student) => {
-                  const stat = studentCourseAttendanceMap.get(student.id);
-                  return (
-                    <div key={student.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-900">{student.name}</span>
-                          <span className="font-mono text-[10.5px] text-slate-400">({student.usn || 'No USN'})</span>
-                          <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.2 rounded bg-rose-100 text-rose-800">
-                            {stat?.rate ?? 0}%
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          Attended {stat?.present ?? 0} of {stat?.total ?? 0} lectures recorded
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          onClick={() => {
-                            showToast(`Sent reminder email to ${student.name}`, 'info');
-                          }}
-                          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-                          title="Email Student"
-                        >
-                          <Mail size={13} />
-                        </button>
-                        <button
-                          onClick={() => {
-                            showToast(`Remedial counseling initiated for ${student.name}`, 'success');
-                            logActivity('Remedial Counseling', teacherName, 'Subject Teacher', `Scheduled remedial counseling session for ${student.name}`);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold transition-colors shadow-2xs"
-                        >
-                          Counsel
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )
-            ) : (
-              teacherAlerts.map(alert => (
-                <div key={alert.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-slate-900">{alert.studentName}</span>
-                      <span className="font-mono text-[10.5px] text-slate-400">({alert.studentUsn})</span>
-                      <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.2 rounded bg-rose-100 text-rose-800">
-                        {alert.currentValue}%
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 truncate">{alert.recommendedAction}</p>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => {
-                        showToast(`Sent reminder email to ${alert.studentName}`, 'info');
-                      }}
-                      className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-                      title="Email Student"
-                    >
-                      <Mail size={13} />
-                    </button>
-                    <button
-                      onClick={() => {
-                        showToast(`Remedial counseling initiated for ${alert.studentName}`, 'success');
-                        logActivity('Remedial Counseling', teacherName, 'Subject Teacher', `Scheduled remedial counseling session for ${alert.studentName}`);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold transition-colors shadow-2xs"
-                    >
-                      Counsel
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+          {/* 4 Compact Navigation Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100 text-xs">
+            <button
+              type="button"
+              onClick={() => setCurrentPage('student-directory')}
+              className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-100 text-left transition-colors cursor-pointer"
+            >
+              <span className="text-[10px] font-bold text-slate-400 uppercase">Students</span>
+              <p className="text-base font-black text-slate-900 mt-0.5">
+                {isSupabaseConfigured ? teacherStudents.length : students.length}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (assignedSubjects.length > 0) {
+                  openCourseWorkspace(assignedSubjects[0], 'attendance');
+                } else {
+                  setCurrentPage('academic-management');
+                  setAcademicMgmtTab('workspaces');
+                }
+              }}
+              className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-100 text-left transition-colors cursor-pointer"
+            >
+              <span className="text-[10px] font-bold text-slate-400 uppercase">Attendance &amp; IA</span>
+              <p className="text-base font-black text-blue-700 mt-0.5">
+                {activeTotalSessions > 0 ? `${activeOverallRate}% Avg` : 'Open Workspace'}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentPage('academic-management');
+                setAcademicMgmtTab('timetable');
+              }}
+              className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-100 text-left transition-colors cursor-pointer"
+            >
+              <span className="text-[10px] font-bold text-slate-400 uppercase">My Timetable</span>
+              <p className="text-base font-black text-indigo-700 mt-0.5">
+                {todaysClasses.length} Today
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentPage('my-classes-subjects')}
+              className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-100 text-left transition-colors cursor-pointer"
+            >
+              <span className="text-[10px] font-bold text-slate-400 uppercase">Allotted Subjects</span>
+              <p className="text-base font-black text-emerald-700 mt-0.5">
+                {assignedSubjects.length}
+              </p>
+            </button>
           </div>
         </div>
 
-        {/* Student Correction Requests */}
-        <div className="bg-white p-4 sm:p-5 rounded-xl border border-slate-200/90 shadow-xs space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-            <div className="flex items-center gap-1.5">
-              <HelpCircle size={15} className="text-blue-600" />
-              <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Student Dispute Requests</h2>
+        {/* MY ACCEPTED TEACHING SUBJECTS */}
+        {assignedSubjects.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                My Accepted Teaching Subjects
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCurrentPage('academic-management')}
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
+              >
+                Open Teaching Workspace →
+              </button>
             </div>
-            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-              {pendingTeacherCorrectionRequests.length} Open
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {assignedSubjects.map((course) => {
+                const enrolledCount = students.filter((s) => s.classId === course.classId).length;
+                return (
+                  <div
+                    key={course.id}
+                    className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10.5px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                          {course.code}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          Accepted
+                        </span>
+                      </div>
+                      <h4 className="text-sm font-black text-slate-900 mt-1.5 leading-snug">
+                        {course.name}
+                      </h4>
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                        {course.className} · {enrolledCount} Students
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => openCourseWorkspace(course, 'attendance')}
+                        className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <CalendarCheck size={13} />
+                        <span>Attendance</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCourseWorkspace(course, 'ia')}
+                        className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Award size={13} />
+                        <span>IA Marks</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* TODAY'S CLASSES */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <div className="flex items-center gap-2">
+              <Calendar size={15} className="text-blue-600" />
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                Today&apos;s Classes ({todayWeekday})
+              </h3>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-500">
+              {todaysClasses.length} scheduled
             </span>
           </div>
 
-          {pendingTeacherCorrectionRequests.length === 0 ? (
-            <div className="text-center py-6 text-slate-400">
-              <CheckCircle2 size={24} className="mx-auto text-emerald-400 mb-1" />
-              <p className="text-xs font-bold text-slate-700">No pending student disputes</p>
-              <p className="text-[11px] text-slate-400">All attendance & marks disputes verified across your courses</p>
-            </div>
+          {todaysClasses.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center font-medium">
+              No classes scheduled for {todayWeekday}.
+            </p>
           ) : (
             <div className="divide-y divide-slate-100">
-              {pendingTeacherCorrectionRequests.map(req => (
-                <div key={req.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-slate-900">{req.studentName}</span>
-                      <span className="font-mono text-[10.5px] text-slate-400">({req.studentUsn})</span>
-                      <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
-                        {req.type}
+              {todaysClasses.map((slot) => {
+                const matchedCourse = assignedSubjects.find(
+                  (c) =>
+                    c.classId === slot.classroomId &&
+                    (c.subjectId === slot.subjectId || c.code === slot.subjectCode)
+                );
+                return (
+                  <div
+                    key={slot.id}
+                    className="py-2.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-1 rounded-lg text-[11px]">
+                        {slot.startTime} – {slot.endTime}
                       </span>
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          {slot.subjectCode} · {slot.subjectName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {slot.classroomName} · {slot.roomNumber || 'Room TBD'}
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono">
-                      <span>Rec: {req.originalValue}</span>
-                      <span>·</span>
-                      <span className="text-emerald-700 font-bold">Claim: {req.requestedValue}</span>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => {
-                        setSelectedDispute(req);
-                        setDisputeResolutionText('');
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-black text-white hover:bg-gray-800 text-[11px] font-semibold transition-colors shadow-2xs"
-                    >
-                      Review
-                    </button>
+                    {matchedCourse && (
+                      <button
+                        type="button"
+                        onClick={() => openCourseWorkspace(matchedCourse, 'attendance')}
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto shrink-0 transition-colors cursor-pointer"
+                      >
+                        <CalendarCheck size={13} />
+                        <span>Start Attendance</span>
+                      </button>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   /* =========================================================================================
      PAGE 2: MY CLASSES & SUBJECTS
   ========================================================================================= */
   const renderMyClasses = () => (
     <div className="space-y-6">
-        {/* Header & Tabs */}
-        <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <h1 className="text-xl font-black text-gray-900 flex items-center gap-2">
-                <BookOpen size={20} className="text-blue-600" />
-                My Classes & Assigned Subjects
-              </h1>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Review assigned teaching batches and enrolled student directories.
-              </p>
-            </div>
-            <span className="text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 px-3 py-1 rounded-full self-start sm:self-auto">
-              Teaching Load: 10 Hours / Week
-            </span>
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BookOpen size={20} className="text-indigo-600" />
+            <h1 className="text-lg sm:text-xl font-black text-slate-900">Classroom Subjects</h1>
           </div>
-
-          {/* Sub-Navigation Tabs */}
-          <div className="flex items-center gap-2 border-b border-gray-100 pt-2 overflow-x-auto no-scrollbar">
-            <button
-              onClick={() => setClassesSubjectsTab('classes')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-2 whitespace-nowrap ${
-                classesSubjectsTab === 'classes'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              <FolderTree size={14} />
-              My Classes ({assignedSubjects.length})
-            </button>
-            <button
-              onClick={() => setClassesSubjectsTab('directory')}
-              className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-2 whitespace-nowrap ${
-                classesSubjectsTab === 'directory'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              <Users size={14} />
-              Student Directory ({filteredStudents.length})
-            </button>
-          </div>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            {assignedSubjects.length} Accepted
+          </span>
         </div>
 
-        {/* TAB 1: MY CLASSES */}
-        {classesSubjectsTab === 'classes' && (
-          assignedSubjects.length === 0 ? (
-            <div className="bg-white p-12 rounded-2xl border border-gray-100 shadow-sm text-center space-y-3">
-              <BookOpen size={36} className="mx-auto text-gray-300" />
-              <h3 className="text-base font-bold text-gray-800">No Teaching Classes Assigned</h3>
-              <p className="text-xs text-gray-500 max-w-sm mx-auto">
-                No active classroom sections have been assigned to your profile. Contact your administration to allot classes.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {assignedSubjects.map((sub, idx) => (
-                <div key={sub.id || idx} className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4 flex flex-col justify-between hover:border-gray-300 transition-all">
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-black bg-gray-900 text-white px-2.5 py-1 rounded-md">
-                        {sub.code}
+        {assignedSubjects.length === 0 ? (
+          <div className="py-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-500 text-sm">
+            No accepted subject allocations yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {assignedSubjects.map((course) => {
+              const enrolledCount = isSupabaseConfigured
+                ? teacherStudents.filter((s) => s.classId === course.classId).length
+                : course.studentCount;
+              return (
+                <div
+                  key={course.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col justify-between gap-4 hover:border-slate-300 hover:shadow-xs transition-all"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-0.5 rounded-md text-[11px] font-mono font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                        {course.code}
                       </span>
-                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-100">
-                        Active Teaching
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                        <CheckCircle2 size={10} />
+                        Accepted
                       </span>
                     </div>
 
                     <div>
-                      <h3 className="text-base font-black text-gray-900">{sub.name}</h3>
-                      <p className="text-xs text-blue-700 font-semibold mt-0.5">{sub.className}</p>
+                      <h3 className="text-sm font-black text-slate-900 leading-snug">{course.name}</h3>
+                      <p className="text-xs font-semibold text-slate-500 mt-0.5">{course.className}</p>
                     </div>
 
-                    <div className="p-3.5 bg-gray-50 rounded-xl space-y-2 text-xs">
-                      <div className="flex justify-between items-center">
-                        <span className="text-gray-500 font-medium">Course Credits:</span>
-                        <span className="font-bold text-gray-900">{sub.credits} Credits</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-gray-500 font-medium">Total Enrolled Strength:</span>
-                        <span className="font-bold text-gray-900">{sub.studentsCount} Students</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-gray-500 font-medium">Subject Category:</span>
-                        <span className="font-semibold text-gray-700">{sub.type === 'Lab' || sub.code.includes('L') ? 'Laboratory Course' : 'Theory Core'}</span>
-                      </div>
+                    <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>{course.credits || 3} Credits</span>
+                      <span className="text-slate-300">•</span>
+                      <span>{course.type || 'Theory'}</span>
+                      <span className="text-slate-300">•</span>
+                      <span>{enrolledCount} Students</span>
+                    </div>
+
+                    <div className="text-xs text-slate-500 pt-1">
+                      Faculty: <span className="font-semibold text-slate-800">{course.instructorName || teacherName}</span>
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-gray-100 flex items-center justify-between text-xs">
+                  <div className="mt-auto pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                     <button
-                      onClick={() => {
-                        setClassesSubjectsTab('directory');
-                      }}
-                      className="font-bold text-gray-700 hover:text-black flex items-center gap-1"
+                      type="button"
+                      onClick={() => openCourseWorkspace(course, 'overview')}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer"
                     >
-                      <Users size={14} /> Student List
+                      Open Workspace
                     </button>
                     <button
-                      onClick={() => {
-                        setSelectedSubject(sub);
-                        setIsTakeAttendanceOpen(true);
-                      }}
-                      className="font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1"
+                      type="button"
+                      onClick={() => setSelectedClassDetail(course)}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-indigo-600 hover:bg-indigo-50 transition-colors flex items-center gap-1 cursor-pointer"
                     >
-                      Mark Attendance <ChevronRight size={14} />
+                      <span>Details</span>
+                      <ChevronRight size={13} />
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )
-        )}
-
-        {/* TAB 2: STUDENT DIRECTORY */}
-        {classesSubjectsTab === 'directory' && (
-          <div className="space-y-4">
-            <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-gray-500">Course Scope:</span>
-                  <select
-                    value={selectedSubject.id}
-                    onChange={(e) => {
-                      const found = assignedSubjects.find((s) => s.id === e.target.value);
-                      if (found) setSelectedSubject(found);
-                    }}
-                    className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer"
-                  >
-                    {assignedSubjects.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.code} · {c.name} ({c.className})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-gray-500">Filter Class:</span>
-                  <select
-                    value={directoryClassFilter}
-                    onChange={e => setDirectoryClassFilter(e.target.value)}
-                    className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-gray-900 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer"
-                  >
-                    <option value="all">
-                      All Assigned Students ({isSupabaseConfigured ? teacherStudents.length : 'Section A & B'})
-                    </option>
-                    {isSupabaseConfigured ? (
-                      teacherClassrooms.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({teacherStudents.filter((s) => s.classId === c.id).length} Students)
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="cls-1">5th Sem CSE - Section A (64 Students)</option>
-                        <option value="cls-2">5th Sem CSE - Section B (62 Students)</option>
-                      </>
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Search size={14} className="absolute left-3 top-2.5 text-gray-400" />
-                  <input
-                    type="text"
-                    placeholder="Search by student name or USN..."
-                    value={searchTerm}
-                    onChange={e => setSearchTerm(e.target.value)}
-                    className="pl-8 pr-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-1 focus:ring-black w-56 sm:w-64"
-                  />
-                </div>
-                <span className="text-xs text-gray-400 font-semibold">
-                  {filteredStudents.length} Students
-                </span>
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-gray-50 border-b border-gray-100 text-gray-500 uppercase font-black tracking-wider text-[10px]">
-                    <tr>
-                      <th className="py-3 px-4">Student Name</th>
-                      <th className="py-3 px-4">USN</th>
-                      <th className="py-3 px-4">Class</th>
-                      <th className="py-3 px-4">{isSupabaseConfigured ? (selectedSubject.code || 'Course') : '21CS52'} Attendance</th>
-                      <th className="py-3 px-4">IA-1</th>
-                      <th className="py-3 px-4">IA-2</th>
-                      <th className="py-3 px-4">VTU Standing</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 font-medium text-gray-700">
-                    {filteredStudents.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="py-12 text-center text-slate-400">
-                          <Users size={28} className="mx-auto mb-2 text-slate-300" />
-                          <p className="font-semibold text-slate-600">No students found</p>
-                          <p className="text-[11px] text-slate-400">
-                            {searchTerm ? 'No student matches your search.' : 'No students are enrolled in this classroom section yet.'}
-                          </p>
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredStudents.map(student => {
-                        const stat = isSupabaseConfigured ? studentCourseAttendanceMap.get(student.id) : null;
-                        const hasCourseAttendance = stat !== null && stat !== undefined && stat.rate !== null;
-                        const isCritical = isSupabaseConfigured
-                          ? hasCourseAttendance && stat.rate < 75
-                          : student.usn === '1RV22CS084' || student.usn === '1RV22CS086';
-                        const attPercent = isSupabaseConfigured
-                          ? (hasCourseAttendance ? stat.rate : null)
-                          : student.usn === '1RV22CS084' ? 71.4 : student.usn === '1RV22CS086' ? 62.5 : 88.0;
-
-                        return (
-                          <tr key={student.id} className="hover:bg-gray-50/70 transition-colors">
-                            <td className="py-3 px-4 font-bold text-gray-900 flex items-center gap-2">
-                              <div className="size-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-black text-[10px]">
-                                {student.name ? student.name.charAt(0).toUpperCase() : 'S'}
-                              </div>
-                              <span>{student.name || 'Unnamed Student'}</span>
-                            </td>
-                            <td className="py-3 px-4 font-mono text-gray-500">{student.usn || 'Not Assigned'}</td>
-                            <td className="py-3 px-4 text-gray-600 font-semibold">{student.className || 'Class Section'}</td>
-                            <td className="py-3 px-4">
-                              {isSupabaseConfigured ? (
-                                hasCourseAttendance ? (
-                                  <div className="flex items-center gap-2">
-                                    <span
-                                      className={`font-bold ${
-                                        stat.rate < 75 ? 'text-rose-600' : stat.rate < 80 ? 'text-amber-600' : 'text-emerald-600'
-                                      }`}
-                                    >
-                                      {stat.rate}%
-                                    </span>
-                                    <span className="text-[10px] text-gray-400">
-                                      ({stat.present}/{stat.total})
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <span className="text-gray-400 italic">No Sessions</span>
-                                )
-                              ) : (
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`font-bold ${
-                                      (attPercent || 0) < 75 ? 'text-rose-600' : (attPercent || 0) < 80 ? 'text-amber-600' : 'text-emerald-600'
-                                    }`}
-                                  >
-                                    {attPercent}%
-                                  </span>
-                                  <span className="text-[10px] text-gray-400">
-                                    ({student.usn === '1RV22CS084' ? '25/35' : student.usn === '1RV22CS086' ? '22/35' : '31/35'})
-                                  </span>
-                                </div>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-gray-800">
-                              {isSupabaseConfigured ? (() => {
-                                const ia1 = liveIAMarksRecords.find(r => r.student_id === student.id && r.ia_number === 1);
-                                if (!ia1) return <span className="text-gray-400 font-normal italic">Pending</span>;
-                                return `${ia1.marks_obtained}/${ia1.max_marks}`;
-                              })() : (
-                                student.usn === '1RV22CS084' ? '22/30' : student.usn === '1RV22CS086' ? '18/30' : '26/30'
-                              )}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-gray-800">
-                              {isSupabaseConfigured ? (() => {
-                                const ia2 = liveIAMarksRecords.find(r => r.student_id === student.id && r.ia_number === 2);
-                                if (!ia2) return <span className="text-gray-400 font-normal italic">Pending</span>;
-                                return `${ia2.marks_obtained}/${ia2.max_marks}`;
-                              })() : (
-                                student.usn === '1RV22CS084' ? '19/30' : student.usn === '1RV22CS086' ? '14/30' : '28/30'
-                              )}
-                            </td>
-                            <td className="py-3 px-4">
-                              {isSupabaseConfigured ? (
-                                hasCourseAttendance ? (
-                                  stat.rate < 75 ? (
-                                    <span className="bg-rose-100 text-rose-800 border border-rose-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase">
-                                      Shortage Warning
-                                    </span>
-                                  ) : stat.rate < 80 ? (
-                                    <span className="bg-amber-100 text-amber-800 border border-amber-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase">
-                                      Borderline (75-80%)
-                                    </span>
-                                  ) : (
-                                    <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase">
-                                      Eligible
-                                    </span>
-                                  )
-                                ) : (
-                                  <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase">
-                                    No Sessions
-                                  </span>
-                                )
-                              ) : (
-                                isCritical ? (
-                                  <span className="bg-rose-100 text-rose-800 border border-rose-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase">
-                                    Shortage Warning
-                                  </span>
-                                ) : (
-                                  <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded text-[10px] font-bold uppercase">
-                                    Eligible
-                                  </span>
-                                )
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-right">
-                              <button
-                                onClick={() => setInspectStudent(student)}
-                                className="text-blue-600 hover:text-blue-900 font-bold px-2.5 py-1 rounded-lg hover:bg-blue-50 transition-colors cursor-pointer"
-                              >
-                                Subject Card
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              );
+            })}
           </div>
         )}
       </div>
-    );
+
+      {/* Subject Details Modal */}
+      {selectedClassDetail && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSelectedClassDetail(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    {selectedClassDetail.code}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Accepted
+                  </span>
+                </div>
+                <h2 className="text-lg font-black text-slate-900">{selectedClassDetail.name}</h2>
+                <p className="text-xs font-semibold text-slate-500">{selectedClassDetail.className}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedClassDetail(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
+              <div>
+                <div className="text-slate-400 font-semibold">Faculty</div>
+                <div className="font-bold text-slate-900 mt-0.5">{selectedClassDetail.instructorName || teacherName}</div>
+              </div>
+              <div>
+                <div className="text-slate-400 font-semibold">Department</div>
+                <div className="font-bold text-slate-900 mt-0.5">{selectedClassDetail.department || currentUser?.department || '—'}</div>
+              </div>
+              <div>
+                <div className="text-slate-400 font-semibold">Credits & Type</div>
+                <div className="font-bold text-slate-900 mt-0.5">
+                  {selectedClassDetail.credits || 3} Credits • {selectedClassDetail.type || 'Theory'}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400 font-semibold">Semester</div>
+                <div className="font-bold text-slate-900 mt-0.5">
+                  Sem {selectedClassDetail.semester || '—'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedClassDetail;
+                  setSelectedClassDetail(null);
+                  openCourseWorkspace(target, 'overview');
+                }}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Roster
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedClassDetail;
+                  setSelectedClassDetail(null);
+                  openCourseWorkspace(target, 'attendance');
+                }}
+                className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Attendance
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedClassDetail;
+                  setSelectedClassDetail(null);
+                  openCourseWorkspace(target, 'ia');
+                }}
+                className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                IA Marks
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedClassDetail;
+                  setSelectedClassDetail(null);
+                  openCourseWorkspace(target, 'reports');
+                }}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Reports
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  /* =========================================================================================
+     PAGE 2B: STUDENTS (Scoped to Accepted Teaching Allocations)
+  ========================================================================================= */
+  const renderStudents = () => (
+    <div className="space-y-5">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Users size={20} className="text-indigo-600" />
+            <h1 className="text-lg sm:text-xl font-black text-slate-900">Students</h1>
+          </div>
+          <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+            {filteredStudents.length} Students
+          </span>
+        </div>
+
+        <FilterToolbar
+          searchValue={searchTerm}
+          onSearchChange={setSearchTerm}
+          searchPlaceholder="Search by student name or USN..."
+          inlineSearchOnDesktop
+          filters={[
+            {
+              key: 'course',
+              label: 'Course',
+              value: selectedSubject.id,
+              defaultValue: assignedSubjects[0]?.id || selectedSubject.id,
+              onChange: (val) => {
+                const found = assignedSubjects.find((s) => s.id === val);
+                if (found) setSelectedSubject(found);
+              },
+              options: assignedSubjects.map((c) => ({
+                value: c.id,
+                label: `${c.code} · ${c.name} (${c.className})`,
+              })),
+            },
+            {
+              key: 'class',
+              label: 'Section',
+              value: directoryClassFilter,
+              onChange: setDirectoryClassFilter,
+              options: [
+                {
+                  value: 'all',
+                  label: `All Sections (${isSupabaseConfigured ? teacherStudents.length : classAStudents.length})`,
+                },
+                ...(isSupabaseConfigured
+                  ? teacherClassrooms.map((c) => ({
+                      value: c.id,
+                      label: `${c.name} (${teacherStudents.filter((s) => s.classId === c.id).length})`,
+                    }))
+                  : [
+                      { value: 'cls-1', label: '5th Sem CSE - Section A' },
+                      { value: 'cls-2', label: '5th Sem CSE - Section B' },
+                    ]),
+              ],
+            },
+          ]}
+          onResetFilters={() => {
+            setSearchTerm('');
+            setDirectoryClassFilter('all');
+          }}
+          sortOptions={[
+            { value: 'name_asc', label: 'Name (A–Z)' },
+            { value: 'name_desc', label: 'Name (Z–A)' },
+            { value: 'usn_asc', label: 'USN (Ascending)' },
+            { value: 'attendance_desc', label: 'Attendance (High–Low)' },
+            { value: 'attendance_asc', label: 'Attendance (Low–High)' },
+          ]}
+          sortValue={directorySortBy}
+          onSortChange={(val) => setDirectorySortBy(val as typeof directorySortBy)}
+        />
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider text-[10px]">
+              <tr>
+                <th className="py-3 px-4">Student</th>
+                <th className="py-3 px-4">USN</th>
+                <th className="py-3 px-4">Class</th>
+                <th className="py-3 px-4">{selectedSubject.code || 'Course'} Attendance</th>
+                <th className="py-3 px-4">IA-1</th>
+                <th className="py-3 px-4">IA-2</th>
+                <th className="py-3 px-4">Standing</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+              {filteredStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <Users size={28} className="mx-auto mb-2 text-slate-300" />
+                    <p className="font-semibold text-slate-600">No students found</p>
+                    <p className="text-[11px] text-slate-400">
+                      {searchTerm ? 'No student matches your search.' : 'No students are enrolled in your accepted sections.'}
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                filteredStudents.map((student) => {
+                  const stat = isSupabaseConfigured ? studentCourseAttendanceMap.get(student.id) : null;
+                  const hasCourseAttendance = stat !== null && stat !== undefined && stat.rate !== null;
+                  const isCritical = isSupabaseConfigured
+                    ? hasCourseAttendance && stat.rate < 75
+                    : student.usn === '2JH22CS084' || student.usn === '2JH22CS086';
+                  const attPercent = isSupabaseConfigured
+                    ? (hasCourseAttendance ? stat.rate : null)
+                    : student.usn === '2JH22CS084' ? 71.4 : student.usn === '2JH22CS086' ? 62.5 : 88.0;
+
+                  return (
+                    <tr key={student.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 font-bold text-slate-900 flex items-center gap-2">
+                        <UserAvatar name={student.name || 'Unnamed Student'} size="sm" variant="blue" />
+                        <span>{student.name || 'Unnamed Student'}</span>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-500">{student.usn || '—'}</td>
+                      <td className="py-3 px-4 text-slate-600 font-semibold">{student.className || '—'}</td>
+                      <td className="py-3 px-4">
+                        {isSupabaseConfigured ? (
+                          hasCourseAttendance ? (
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`font-bold ${
+                                  stat.rate < 75 ? 'text-rose-600' : stat.rate < 80 ? 'text-amber-600' : 'text-emerald-600'
+                                }`}
+                              >
+                                {stat.rate}%
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                ({stat.present}/{stat.total})
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 italic">No Sessions</span>
+                          )
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`font-bold ${
+                                (attPercent || 0) < 75 ? 'text-rose-600' : (attPercent || 0) < 80 ? 'text-amber-600' : 'text-emerald-600'
+                              }`}
+                            >
+                              {attPercent}%
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-slate-800">
+                        {isSupabaseConfigured ? (() => {
+                          const ia1 = liveIAMarksRecords.find((r) => r.student_id === student.id && r.ia_number === 1);
+                          if (!ia1) return <span className="text-slate-400 font-normal italic">Pending</span>;
+                          return `${ia1.marks_obtained}/${ia1.max_marks}`;
+                        })() : (
+                          student.usn === '2JH22CS084' ? '22/30' : student.usn === '2JH22CS086' ? '18/30' : '26/30'
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-slate-800">
+                        {isSupabaseConfigured ? (() => {
+                          const ia2 = liveIAMarksRecords.find((r) => r.student_id === student.id && r.ia_number === 2);
+                          if (!ia2) return <span className="text-slate-400 font-normal italic">Pending</span>;
+                          return `${ia2.marks_obtained}/${ia2.max_marks}`;
+                        })() : (
+                          student.usn === '2JH22CS084' ? '19/30' : student.usn === '2JH22CS086' ? '14/30' : '28/30'
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        {isSupabaseConfigured ? (
+                          hasCourseAttendance ? (
+                            stat.rate < 75 ? (
+                              <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                Shortage
+                              </span>
+                            ) : stat.rate < 80 ? (
+                              <span className="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                Borderline
+                              </span>
+                            ) : (
+                              <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                Eligible
+                              </span>
+                            )
+                          ) : (
+                            <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                              No Sessions
+                            </span>
+                          )
+                        ) : isCritical ? (
+                          <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                            Shortage
+                          </span>
+                        ) : (
+                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full text-[10px] font-bold">
+                            Eligible
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setInspectStudent(student)}
+                          className="text-indigo-600 hover:text-indigo-800 font-bold px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors cursor-pointer"
+                        >
+                          Subject Card
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Mobile Cards */}
+      <div className="md:hidden space-y-3">
+        {filteredStudents.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400 text-xs">
+            No students found.
+          </div>
+        ) : (
+          filteredStudents.map((student) => {
+            const stat = isSupabaseConfigured ? studentCourseAttendanceMap.get(student.id) : null;
+            const hasCourseAttendance = stat !== null && stat !== undefined && stat.rate !== null;
+            const attLabel = isSupabaseConfigured
+              ? (hasCourseAttendance ? `${stat.rate}% (${stat.present}/${stat.total})` : 'No Sessions')
+              : `${student.overallAttendance || 85}%`;
+            return (
+              <div key={student.id} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <UserAvatar name={student.name || 'Unnamed Student'} size="sm" variant="blue" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 truncate">{student.name || 'Unnamed Student'}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{student.usn || '—'}</div>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 shrink-0">
+                    {student.className || '—'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                  <span className="text-slate-500">
+                    Attendance: <strong className="text-slate-900">{attLabel}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setInspectStudent(student)}
+                    className="text-indigo-600 font-bold hover:underline cursor-pointer"
+                  >
+                    Subject Card →
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
 
   /* =========================================================================================
      PAGE 3: ACADEMIC MANAGEMENT
@@ -2014,76 +1978,52 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
   const renderAcademicManagement = () => (
     <div className="space-y-6">
         {/* Header with Sub-Tabs */}
-        <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <h1 className="text-xl font-black text-gray-900 flex items-center gap-2">
-                <CalendarCheck size={20} className="text-blue-600" />
-                Academic Management Portal
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <CalendarCheck size={20} className="text-indigo-600" />
+              <h1 className="text-lg sm:text-xl font-black text-slate-900">
+                Teaching — Accepted Subject Workspaces
               </h1>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Manage lecture attendance sessions, Continuous Internal Evaluation (IA) marks, and course assignment marks.
-              </p>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setIsTakeAttendanceOpen(true)}
-                className="bg-black hover:bg-gray-800 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
-              >
-                <CalendarCheck size={14} />
-                Record Lecture
-              </button>
-              <button
-                onClick={() => setAcademicMgmtTab('assignment-marks')}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
-              >
-                <Award size={14} />
-                Assignment Marks
-              </button>
-            </div>
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+              {assignedSubjects.length} {assignedSubjects.length === 1 ? 'Course' : 'Courses'}
+            </span>
           </div>
 
           {/* Sub-Navigation Tabs */}
-          <div className="flex items-center gap-1.5 sm:gap-2 border-b border-gray-100 pt-2 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-2 border-b border-slate-100 pt-1 overflow-x-auto no-scrollbar">
             <button
-              onClick={() => setAcademicMgmtTab('attendance')}
-              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                academicMgmtTab === 'attendance'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-gray-500 hover:text-gray-900'
+              type="button"
+              onClick={() => setAcademicMgmtTab('workspaces')}
+              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                academicMgmtTab === 'workspaces'
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             >
-              <CalendarCheck size={14} />
-              Attendance
+              <BookOpen size={14} />
+              Subject Workspaces
             </button>
             <button
-              onClick={() => setAcademicMgmtTab('ia-marks')}
-              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                academicMgmtTab === 'ia-marks'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-gray-500 hover:text-gray-900'
+              type="button"
+              onClick={() => setAcademicMgmtTab('timetable')}
+              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                academicMgmtTab === 'timetable'
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             >
-              <Award size={14} />
-              IA Marks
+              <Calendar size={14} />
+              My Timetable
             </button>
             <button
-              onClick={() => setAcademicMgmtTab('assignment-marks')}
-              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                academicMgmtTab === 'assignment-marks'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              <ClipboardList size={14} />
-              Assignments
-            </button>
-            <button
+              type="button"
               onClick={() => setAcademicMgmtTab('corrections')}
-              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap ${
+              className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 academicMgmtTab === 'corrections'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-gray-500 hover:text-gray-900'
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
               }`}
             >
               <HelpCircle size={14} />
@@ -2096,6 +2036,20 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
             </button>
           </div>
         </div>
+
+        {/* PRIMARY TAB: UNIFIED SUBJECT WORKSPACES */}
+        {academicMgmtTab === 'workspaces' && (
+          <SubjectTeachingWorkspace
+            courses={assignedSubjects}
+            students={students}
+            currentUserId={currentUser?.id || ''}
+            getSubjectConfig={getSubjectConfig}
+            demoAssignments={assignments}
+            showToast={showToast}
+            onDataSaved={refreshData}
+            initialSelection={workspaceInitialSelection}
+          />
+        )}
 
         {/* TAB 1: ATTENDANCE MANAGEMENT */}
         {academicMgmtTab === 'attendance' && (
@@ -2430,6 +2384,79 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                 </button>
               </div>
             )}
+
+            {/* Phase 6: IA Result Summary & Grade Distribution Breakdown */}
+            {(() => {
+              const currentCfg = getSubjectConfig(selectedSubject.code);
+              const maxMarks = selectedIAType === 'Lab Internal' && selectedSubject.type === 'Lab' ? currentCfg.iaMaxMarks : currentCfg.iaMaxMarks;
+              const scores: number[] = currentCourseStudents.map((s) => {
+                const liveRec = isSupabaseConfigured ? liveIAMarksRecords.find((r) => r.student_id === s.id && r.ia_number === currentIANumber) : null;
+                if (liveRec && liveRec.marks_obtained !== null && liveRec.marks_obtained !== undefined) {
+                  return Number(liveRec.marks_obtained);
+                }
+                const demoKey = selectedIAType === 'IA-1' ? 'ia1' : selectedIAType === 'IA-2' ? 'ia2' : 'ia3';
+                const stMock = (s as any).iaMarks?.[selectedSubject.code]?.[demoKey];
+                return stMock !== undefined && stMock !== null ? Number(stMock) : (s.avgIA * maxMarks) / 100;
+              }).filter((val) => !isNaN(val) && val >= 0);
+
+              const count = scores.length || 1;
+              const avgScore = scores.length > 0 ? (scores.reduce((a, b) => a + b, 0) / count).toFixed(1) : '0.0';
+              const highestScore = scores.length > 0 ? Math.max(...scores).toFixed(1) : '0.0';
+              const lowestScore = scores.length > 0 ? Math.min(...scores).toFixed(1) : '0.0';
+              const passThreshold = (maxMarks * currentCfg.passingMarksPercent) / 100;
+              const passCount = scores.filter((m) => m >= passThreshold).length;
+              const passPercent = scores.length > 0 ? Math.round((passCount / scores.length) * 100) : 0;
+              const distinctionCount = scores.filter((m) => m >= maxMarks * 0.75).length;
+              const firstClassCount = scores.filter((m) => m >= maxMarks * 0.6 && m < maxMarks * 0.75).length;
+
+              return (
+                <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-xs space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-gray-100">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
+                        <Award size={16} />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-black text-gray-900">
+                          {selectedSubject.code} · {selectedIAType} Result Summary & Distribution
+                        </h3>
+                        <p className="text-[11px] text-gray-400">Continuous Assessment Cohort Analytics ({scores.length} Evaluated Students)</p>
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-black tracking-wider uppercase px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">
+                      Pass Threshold: {passThreshold.toFixed(1)} / {maxMarks}m ({currentCfg.passingMarksPercent}%)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center text-xs">
+                    <div className="p-3 bg-gray-50 rounded-xl border border-gray-100">
+                      <div className="text-[10px] font-bold text-gray-400 uppercase">Class Average</div>
+                      <div className="text-base font-black text-gray-900 mt-0.5">{avgScore} <span className="text-[10px] text-gray-400">/{maxMarks}</span></div>
+                    </div>
+                    <div className="p-3 bg-emerald-50/60 rounded-xl border border-emerald-100">
+                      <div className="text-[10px] font-bold text-emerald-700 uppercase">Pass Rate</div>
+                      <div className="text-base font-black text-emerald-700 mt-0.5">{passPercent}%</div>
+                    </div>
+                    <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100">
+                      <div className="text-[10px] font-bold text-blue-700 uppercase">Highest Score</div>
+                      <div className="text-base font-black text-blue-700 mt-0.5">{highestScore}</div>
+                    </div>
+                    <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-100">
+                      <div className="text-[10px] font-bold text-amber-700 uppercase">Lowest Score</div>
+                      <div className="text-base font-black text-amber-700 mt-0.5">{lowestScore}</div>
+                    </div>
+                    <div className="p-3 bg-purple-50/60 rounded-xl border border-purple-100">
+                      <div className="text-[10px] font-bold text-purple-700 uppercase">Distinction (≥75%)</div>
+                      <div className="text-base font-black text-purple-700 mt-0.5">{distinctionCount}</div>
+                    </div>
+                    <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100">
+                      <div className="text-[10px] font-bold text-indigo-700 uppercase">First Class (60-74%)</div>
+                      <div className="text-base font-black text-indigo-700 mt-0.5">{firstClassCount}</div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Marks Entry Table */}
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
@@ -2820,8 +2847,9 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                       </button>
 
                       <button
-                        onClick={() => showToast(`Exported "${currentAssignmentInfo.title}" marks ledger to CSV`, 'info')}
-                        className="px-3.5 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold transition-all flex items-center gap-1.5"
+                        onClick={handleExportAssignmentMarksCSV}
+                        className="px-3.5 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                        title="Download Assignment Marks Register as CSV"
                       >
                         <Download size={14} /> Export Marks Sheet
                       </button>
@@ -3070,9 +3098,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                               <div key={student.id} className="p-3.5 bg-white border border-gray-200/80 rounded-2xl space-y-3 shadow-2xs">
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0 pr-2">
-                                    <div className="size-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-black text-xs shrink-0">
-                                      {student.name.charAt(0)}
-                                    </div>
+                                    <UserAvatar name={student.name} size="sm" variant="blue" />
                                     <div className="min-w-0 truncate">
                                       <span className="font-bold text-xs text-gray-900 block truncate">{student.name}</span>
                                       <span className="text-[10px] font-mono text-gray-400">{student.usn || 'No USN'}</span>
@@ -3171,9 +3197,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                                   <tr key={student.id} className="hover:bg-gray-50/70 transition-colors">
                                     <td className="py-3.5 px-4 font-bold text-gray-900">
                                       <div className="flex items-center gap-2.5">
-                                        <div className="size-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-black text-[10px]">
-                                          {student.name.charAt(0)}
-                                        </div>
+                                        <UserAvatar name={student.name} size="sm" variant="blue" />
                                         <div>
                                           <span className="block leading-tight">{student.name}</span>
                                           <span className="text-[10px] font-mono text-gray-400 font-normal">{student.usn || 'No USN'}</span>
@@ -3298,9 +3322,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                               <div key={student.id} className="p-3.5 bg-white border border-gray-200/80 rounded-2xl space-y-3 shadow-2xs">
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0 pr-2">
-                                    <div className="size-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-black text-xs shrink-0">
-                                      {student.name.charAt(0)}
-                                    </div>
+                                    <UserAvatar name={student.name} size="sm" variant="blue" />
                                     <div className="min-w-0 truncate">
                                       <span className="font-bold text-xs text-gray-900 block truncate">{student.name}</span>
                                       <span className="text-[10px] font-mono text-gray-400">{student.usn}</span>
@@ -3308,12 +3330,12 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                                   </div>
                                   <span
                                     className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                                      student.usn === '1RV22CS086'
+                                      student.usn === '2JH22CS086'
                                         ? 'bg-amber-100 text-amber-800'
                                         : 'bg-emerald-100 text-emerald-800'
                                     }`}
                                   >
-                                    {student.usn === '1RV22CS086' ? 'Late' : 'On Time'}
+                                    {student.usn === '2JH22CS086' ? 'Late' : 'On Time'}
                                   </span>
                                 </div>
 
@@ -3416,9 +3438,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                                   <tr key={student.id} className="hover:bg-gray-50/70 transition-colors">
                                     <td className="py-3.5 px-4 font-bold text-gray-900">
                                       <div className="flex items-center gap-2.5">
-                                        <div className="size-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-black text-[10px]">
-                                          {student.name.charAt(0)}
-                                        </div>
+                                        <UserAvatar name={student.name} size="sm" variant="blue" />
                                         <div>
                                           <span className="block leading-tight">{student.name}</span>
                                           <span className="text-[10px] font-mono text-gray-400 font-normal">{student.usn}</span>
@@ -3429,12 +3449,12 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                                     <td className="py-3.5 px-4">
                                       <span
                                         className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                          student.usn === '1RV22CS086'
+                                          student.usn === '2JH22CS086'
                                             ? 'bg-amber-100 text-amber-800'
                                             : 'bg-emerald-100 text-emerald-800'
                                         }`}
                                       >
-                                        {student.usn === '1RV22CS086' ? 'Late Submission' : 'Submitted on Time'}
+                                        {student.usn === '2JH22CS086' ? 'Late Submission' : 'Submitted on Time'}
                                       </span>
                                       <span className="block text-[10px] text-gray-400 mt-0.5 font-mono">
                                         {studentRecord.submissionDate}
@@ -3746,6 +3766,151 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
             )}
           </div>
         )}
+
+        {/* TAB 5: MY TIMETABLE (Phase 6) */}
+        {academicMgmtTab === 'timetable' && (() => {
+          const isOwnTimetableSlot = (t: (typeof timetables)[number]) => {
+            if (isSupabaseConfigured) {
+              const matchesTeacher = Boolean(currentUser?.id && t.teacherId === currentUser.id);
+              const matchesAssignedCourse = assignedSubjects.some(
+                (c) => c.subjectId === t.subjectId && c.classId === t.classroomId
+              );
+              return matchesTeacher && matchesAssignedCourse;
+            }
+            return (
+              t.teacherId === currentUser?.id ||
+              (teacherName.trim().length > 0 &&
+                (t.teacherName || '').toLowerCase().includes(teacherName.trim().toLowerCase())) ||
+              assignedSubjects.some((c) => c.subjectId === t.subjectId && c.classId === t.classroomId)
+            );
+          };
+
+          const slots = timetables
+            .filter((t) => t.dayOfWeek === teacherTimetableDayFilter && isOwnTimetableSlot(t))
+            .sort((a, b) => a.periodNumber - b.periodNumber);
+
+          return (
+            <div className="space-y-4">
+              <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-gray-100">
+                  <h3 className="text-sm font-black text-gray-900">
+                    Teaching Schedule — {teacherName}
+                  </h3>
+                  <span className="text-[10px] font-black tracking-wider uppercase px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 self-start sm:self-auto">
+                    Personal Schedule
+                  </span>
+                </div>
+
+                {/* Day filter tabs */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const).map((day) => {
+                    const dayCount = timetables.filter(
+                      (t) => t.dayOfWeek === day && isOwnTimetableSlot(t)
+                    ).length;
+                    return (
+                      <button
+                        key={day}
+                        onClick={() => setTeacherTimetableDayFilter(day)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
+                          teacherTimetableDayFilter === day
+                            ? 'bg-indigo-600 text-white shadow-2xs'
+                            : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                        }`}
+                      >
+                        {day} ({dayCount})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Periods for Day */}
+                {slots.length === 0 ? (
+                  <div className="text-center py-8 text-xs text-gray-500">
+                    No scheduled lectures on {teacherTimetableDayFilter}.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {slots.map((slot) => {
+                      const matchedClass = teacherClassrooms.find((c) => c.id === slot.classroomId);
+                      return (
+                        <div
+                          key={slot.id}
+                          className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-3"
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 text-xs font-black flex items-center justify-center">
+                                {slot.periodNumber}
+                              </span>
+                              <div>
+                                <div className="text-xs font-black text-gray-900">{slot.subjectName}</div>
+                                <div className="text-[10px] font-mono font-bold text-indigo-600">{slot.subjectCode}</div>
+                              </div>
+                            </div>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600">
+                              {slot.startTime} – {slot.endTime}
+                            </span>
+                          </div>
+
+                          <div className="text-[11px] space-y-1 text-gray-600 bg-white p-2.5 rounded-xl border border-gray-100">
+                            <div className="flex items-center justify-between">
+                              <span className="text-gray-400 font-semibold">Classroom Section:</span>
+                              <span className="font-bold text-gray-800">{matchedClass?.name || 'Classroom Section'}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-gray-400 font-semibold">Room:</span>
+                              <span className="font-bold text-gray-800">{slot.roomNumber || 'L-201'}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-gray-400 font-semibold">Assignment:</span>
+                              {(() => {
+                                const targetTeacherId = slot.teacherId || currentUser?.id;
+                                const isAccepted = allSubjectAllocations.some(
+                                  (a) =>
+                                    a.classroomId === slot.classroomId &&
+                                    a.subjectId === slot.subjectId &&
+                                    a.teacherId === targetTeacherId
+                                );
+                                const req = teachingRequests.find(
+                                  (r) =>
+                                    r.classroomId === slot.classroomId &&
+                                    r.subjectId === slot.subjectId &&
+                                    r.teacherId === targetTeacherId
+                                );
+                                const st = isAccepted ? 'accepted' : req?.status || 'unassigned';
+                                const badgeCls =
+                                  st === 'accepted'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : st === 'rejected' || st === 'cancelled'
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                      : st === 'pending'
+                                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200';
+                                return (
+                                  <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border ${badgeCls}`}>
+                                    {st === 'accepted'
+                                      ? 'Accepted'
+                                      : st === 'rejected'
+                                        ? 'Rejected'
+                                        : st === 'cancelled'
+                                          ? 'Cancelled'
+                                          : st === 'pending'
+                                            ? 'Pending Approval'
+                                            : 'Unassigned'}
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
     );
 
@@ -3753,17 +3918,22 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
      PAGE 4: TEACHER SETTINGS & ACADEMIC CONFIGURATION
   ========================================================================================= */
   const [teacherSettingsTab, setTeacherSettingsTab] = useState<'academic-config' | 'profile'>('academic-config');
-  const [selectedConfigSubjectCode, setSelectedConfigSubjectCode] = useState<string>('21CS52');
+  const [selectedConfigSubjectCode, setSelectedConfigSubjectCode] = useState<string>(() => assignedSubjects[0]?.code || '21CS52');
+
+  useEffect(() => {
+    if (assignedSubjects.length > 0 && !assignedSubjects.some((s) => s.code === selectedConfigSubjectCode)) {
+      setSelectedConfigSubjectCode(assignedSubjects[0].code);
+    }
+  }, [assignedSubjects, selectedConfigSubjectCode]);
+
+  const activeConfigCourse = assignedSubjects.find((s) => s.code === selectedConfigSubjectCode) || assignedSubjects[0];
 
   const [facultyProfile, setFacultyProfile] = useState({
     name: 'Prof. Ananya Sharma',
-    employeeId: 'RVCE-FAC-048',
+    employeeId: 'JCET-FAC-048',
     department: 'Department of Computer Science & Engineering',
-    designation: 'Assistant Professor & Course Lead',
-    email: 'ananya.sharma@rvce.edu.in',
+    email: 'ananya.sharma@jcet.edu.in',
     phone: '+91 98450 12345',
-    cabin: 'CS-204, 2nd Floor, CSE Department Block',
-    officeHours: 'Tuesdays & Thursdays, 3:30 PM – 5:00 PM'
   });
 
   // Sync faculty profile with logged-in user in Live Mode
@@ -3808,41 +3978,46 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     setConfigForm(getSubjectConfig(selectedConfigSubjectCode));
   }, [selectedConfigSubjectCode, subjectConfigs]);
 
-  const handleSaveAcademicConfig = (e?: React.FormEvent) => {
+  const handleSaveAcademicConfig = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    updateSubjectConfig({
-      ...configForm,
-      updatedBy: `${facultyProfile.name} (Subject Teacher)`
-    });
+    await updateSubjectConfig(
+      {
+        ...configForm,
+        subjectCode: activeConfigCourse?.code || configForm.subjectCode,
+        subjectName: activeConfigCourse?.name || configForm.subjectName,
+        classId: activeConfigCourse?.classId || configForm.classId,
+        className: activeConfigCourse?.className || configForm.className,
+        updatedBy: `${facultyProfile.name} (Subject Teacher)`,
+      },
+      activeConfigCourse?.classId && activeConfigCourse?.subjectId
+        ? { classroomId: activeConfigCourse.classId, subjectId: activeConfigCourse.subjectId }
+        : undefined
+    );
   };
 
-  const handleResetAcademicConfig = () => {
-    resetSubjectConfig(selectedConfigSubjectCode);
+  const handleResetAcademicConfig = async () => {
+    await resetSubjectConfig(
+      selectedConfigSubjectCode,
+      activeConfigCourse?.classId && activeConfigCourse?.subjectId
+        ? { classroomId: activeConfigCourse.classId, subjectId: activeConfigCourse.subjectId }
+        : undefined
+    );
     setConfigForm(getSubjectConfig(selectedConfigSubjectCode));
   };
 
   const renderSettings = () => (
-    <div className="space-y-5 max-w-5xl">
+    <div className="space-y-5 max-w-4xl">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="p-1 rounded bg-blue-100 text-blue-700">
-              <Sliders size={15} />
-            </span>
-            <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">
-              Teacher Settings & Academic Configuration
-            </h2>
-          </div>
-          <p className="text-xs text-gray-500 mt-1">
-            Configure subject-wise CIE rules, IA test cutoffs, assignment rubrics, attendance thresholds, and faculty credentials.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <span className="text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-1 rounded-md">
-            Subject Faculty • 2 Allotted Courses
+        <div className="flex items-center gap-2">
+          <span className="p-1 rounded bg-blue-100 text-blue-700">
+            <Sliders size={15} />
           </span>
+          <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">Settings</h2>
         </div>
+        <span className="text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-1 rounded-md self-start sm:self-auto">
+          Subject Faculty • {assignedSubjects.length} Allotted {assignedSubjects.length === 1 ? 'Course' : 'Courses'}
+        </span>
       </div>
 
       {/* Settings Sub-Tab Navigation */}
@@ -3865,508 +4040,274 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
               : 'text-gray-600 hover:bg-gray-100'
           }`}
         >
-          <User size={14} /> Academic Profile & Courses
+          <User size={14} /> Profile &amp; Security
         </button>
       </div>
 
       {/* TAB 1: ACADEMIC CONFIGURATION */}
       {teacherSettingsTab === 'academic-config' && (
         <div className="space-y-4">
-          {/* Subject Switcher & Authorization Scope */}
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/90 shadow-xs space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 block">
-                  Select Allotted Course to Configure:
-                </label>
-                <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedConfigSubjectCode('21CS52')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-2 ${
-                      selectedConfigSubjectCode === '21CS52'
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                    }`}
-                  >
-                    <span>21CS52: Computer Networks (Theory)</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/20">3 Credits</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedConfigSubjectCode('21CSL57')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-2 ${
-                      selectedConfigSubjectCode === '21CSL57'
-                        ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                    }`}
-                  >
-                    <span>21CSL57: Networks Laboratory (Lab)</span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/20">2 Credits</span>
-                  </button>
+          {/* Subject Switcher */}
+          <div className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 block">
+                Allotted Course
+              </label>
+              {assignedSubjects.length === 0 ? (
+                <p className="text-xs text-gray-500">No accepted courses allotted yet.</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {assignedSubjects.map((sub) => {
+                    const isSelected = selectedConfigSubjectCode === sub.code;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setSelectedConfigSubjectCode(sub.code)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-2 ${
+                          isSelected
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span className="font-mono">{sub.code}</span>
+                        <span>{sub.name}</span>
+                        <span className={`text-[10px] px-1.5 py-0.2 rounded ${isSelected ? 'bg-white/20' : 'bg-gray-200 text-gray-600'}`}>
+                          {sub.className} · {sub.credits} Cr
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
-
-              <div className="text-[11px] text-gray-500 sm:text-right">
-                <span className="font-semibold text-gray-700 block">Section: 5th Sem CSE - Section A</span>
-                <span>Active Scope: <strong className="text-gray-900">{configForm.subjectCode}</strong></span>
-              </div>
+              )}
             </div>
 
-            <div className="p-3 bg-blue-50/70 border border-blue-100 rounded-xl text-[11px] text-blue-900 flex items-start gap-2">
-              <Shield size={14} className="text-blue-600 shrink-0 mt-0.5" />
-              <p>
-                <strong>Subject Teacher Authorization Scope:</strong> You have full administrative authority to configure internal assessments, passing rules, assignment criteria, and marks locking for your allotted subjects. Changes apply directly to student marks calculations and VTU ledger exports.
-              </p>
+            <div className="text-[11px] text-gray-500 sm:text-right shrink-0">
+              <span className="font-semibold text-gray-700 block">
+                Section: {activeConfigCourse?.className || 'Unassigned'}
+              </span>
+              <span>Active Scope: <strong className="text-gray-900">{activeConfigCourse?.code || configForm.subjectCode}</strong></span>
             </div>
           </div>
 
           {/* Configuration Form */}
           <form onSubmit={handleSaveAcademicConfig} className="space-y-4">
-            {/* Grid 1: IA Tests & Assignment Settings */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Card 1: IA Tests & Max Marks */}
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-xs space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                  <div className="flex items-center gap-2">
-                    <Award size={16} className="text-blue-600" />
-                    <h3 className="font-bold text-xs text-gray-900 uppercase tracking-wider">
-                      Internal Assessment (IA) Tests
-                    </h3>
-                  </div>
-                  <span className="text-[10px] font-bold bg-blue-50 text-blue-700 px-2 py-0.5 rounded">
-                    CIE Theory Component
-                  </span>
-                </div>
+            <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-xs space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">Number of Mandatory IA Tests</label>
+                <select
+                  value={configForm.iaTestCount}
+                  onChange={(e) => setConfigForm({ ...configForm, iaTestCount: Number(e.target.value) })}
+                  className="px-3 py-1.5 border border-gray-200 rounded-lg bg-white text-gray-900 font-semibold focus:outline-none focus:border-black"
+                >
+                  <option value={2}>2 IA Tests</option>
+                  <option value={3}>3 IA Tests</option>
+                </select>
+              </div>
 
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Number of Mandatory IA Tests</label>
-                    <select
-                      value={configForm.iaTestCount}
-                      onChange={(e) => setConfigForm({ ...configForm, iaTestCount: Number(e.target.value) })}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-900 font-semibold focus:outline-none focus:border-black"
-                    >
-                      <option value={2}>2 IA Tests (Standard VTU Scheme)</option>
-                      <option value={3}>3 IA Tests (Best 2 Averaged)</option>
-                    </select>
-                    <p className="text-[10.5px] text-gray-400 mt-1">Both IA-1 and IA-2 schedules will be active in student portal.</p>
-                  </div>
-
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">
-                      IA Maximum Marks per Test
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min="20"
-                        max="100"
-                        value={configForm.iaMaxMarks}
-                        onChange={(e) => setConfigForm({ ...configForm, iaMaxMarks: Number(e.target.value) })}
-                        className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-900 font-mono font-bold focus:outline-none focus:border-black"
-                      />
-                      <span className="text-gray-500 font-bold shrink-0">Marks</span>
-                    </div>
-                    <p className="text-[10.5px] text-gray-400 mt-1">
-                      Marks entry and student score percentages will scale against <strong className="text-gray-700">{configForm.iaMaxMarks} marks</strong>.
-                    </p>
-                  </div>
-
-                  <div className="p-3 bg-gray-50 rounded-xl border border-gray-200/80 space-y-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">
-                      Live CIE Calculation Formula:
-                    </span>
-                    <p className="text-[11px] text-gray-700 font-medium leading-relaxed">
-                      CIE Scale = Average of top {configForm.iaTestCount} IA tests scaled to {configForm.iaMaxMarks} marks.
-                    </p>
-                  </div>
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">IA Maximum Marks per Test</label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    type="number"
+                    min="10"
+                    max="100"
+                    value={configForm.iaMaxMarks}
+                    onChange={(e) => setConfigForm({ ...configForm, iaMaxMarks: Number(e.target.value) })}
+                    className="w-20 px-2.5 py-1 border border-gray-200 rounded-lg bg-white text-right font-mono font-bold text-gray-900 focus:outline-none focus:border-black"
+                  />
+                  <span className="text-gray-500 font-bold">m</span>
                 </div>
               </div>
 
-              {/* Card 2: Assignment Maximum Marks & Assessment Criteria */}
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-xs space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                  <div className="flex items-center gap-2">
-                    <FileText size={16} className="text-purple-600" />
-                    <h3 className="font-bold text-xs text-gray-900 uppercase tracking-wider">
-                      Assignment & Coursework Criteria
-                    </h3>
-                  </div>
-                  <span className="text-[10px] font-bold bg-purple-50 text-purple-700 px-2 py-0.5 rounded">
-                    Continuous Evaluation
-                  </span>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-gray-700 font-bold mb-1">Number of Assignments</label>
-                      <select
-                        value={configForm.assignmentCount}
-                        onChange={(e) => setConfigForm({ ...configForm, assignmentCount: Number(e.target.value) })}
-                        className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-900 font-semibold focus:outline-none focus:border-black"
-                      >
-                        <option value={1}>1 Assignment</option>
-                        <option value={2}>2 Assignments</option>
-                        <option value={3}>3 Assignments</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-gray-700 font-bold mb-1">Max Marks / Assignment</label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min="10"
-                          max="50"
-                          value={configForm.assignmentMaxMarks}
-                          onChange={(e) => setConfigForm({ ...configForm, assignmentMaxMarks: Number(e.target.value) })}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-900 font-mono font-bold focus:outline-none focus:border-black"
-                        />
-                        <span className="text-gray-500 font-bold shrink-0">m</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">
-                      Assessment Criteria & Evaluation Rubric
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={configForm.assessmentCriteria}
-                      onChange={(e) => setConfigForm({ ...configForm, assessmentCriteria: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-900 text-xs focus:outline-none focus:border-black"
-                      placeholder="Specify grading rubric, case study requirements, code execution criteria..."
-                    />
-                    <p className="text-[10.5px] text-gray-400 mt-1">This rubric is displayed to students on assignment submission pages.</p>
-                  </div>
-                </div>
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">Number of Assignments</label>
+                <select
+                  value={configForm.assignmentCount}
+                  onChange={(e) => setConfigForm({ ...configForm, assignmentCount: Number(e.target.value) })}
+                  className="px-3 py-1.5 border border-gray-200 rounded-lg bg-white text-gray-900 font-semibold focus:outline-none focus:border-black"
+                >
+                  <option value={1}>1 Assignment</option>
+                  <option value={2}>2 Assignments</option>
+                  <option value={3}>3 Assignments</option>
+                </select>
               </div>
-            </div>
 
-            {/* Grid 2: Passing Marks & Attendance Thresholds */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Card 3: Passing Marks and Grading Rules */}
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-xs space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 size={16} className="text-emerald-600" />
-                    <h3 className="font-bold text-xs text-gray-900 uppercase tracking-wider">
-                      Passing Marks & Grading Rules
-                    </h3>
-                  </div>
-                  <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded">
-                    VTU Passing Scale
-                  </span>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-gray-700 font-bold">Minimum Passing CIE Percentage</label>
-                      <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        {configForm.passingMarksPercent}% Minimum
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min="35"
-                      max="50"
-                      value={configForm.passingMarksPercent}
-                      onChange={(e) => setConfigForm({ ...configForm, passingMarksPercent: Number(e.target.value) })}
-                      className="w-full accent-black cursor-pointer"
-                    />
-                    <div className="flex items-center justify-between text-[11px] text-gray-500 mt-1">
-                      <span>IA Pass Cutoff: <strong className="text-gray-900">{Math.round((configForm.iaMaxMarks * configForm.passingMarksPercent) / 100)} / {configForm.iaMaxMarks} m</strong></span>
-                      <span>Asg Pass Cutoff: <strong className="text-gray-900">{Math.round((configForm.assignmentMaxMarks * configForm.passingMarksPercent) / 100)} / {configForm.assignmentMaxMarks} m</strong></span>
-                    </div>
-                  </div>
-
-                  {/* Grading Cutoffs Table */}
-                  <div className="pt-2 border-t border-gray-100 space-y-2">
-                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-gray-500 block">
-                      Grade Classification Cutoffs (% Score):
-                    </span>
-                    <div className="grid grid-cols-4 gap-2 text-center text-[11px]">
-                      <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-lg">
-                        <span className="font-bold text-emerald-900 block">Grade A+</span>
-                        <span className="text-emerald-700 font-mono font-bold">&ge; {configForm.gradingRules.gradeAPlus}%</span>
-                      </div>
-                      <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg">
-                        <span className="font-bold text-blue-900 block">Grade A</span>
-                        <span className="text-blue-700 font-mono font-bold">&ge; {configForm.gradingRules.gradeA}%</span>
-                      </div>
-                      <div className="p-2 bg-amber-50 border border-amber-200 rounded-lg">
-                        <span className="font-bold text-amber-900 block">Grade B</span>
-                        <span className="text-amber-700 font-mono font-bold">&ge; {configForm.gradingRules.gradeB}%</span>
-                      </div>
-                      <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg">
-                        <span className="font-bold text-rose-900 block">Grade F</span>
-                        <span className="text-rose-700 font-mono font-bold">&lt; {configForm.passingMarksPercent}%</span>
-                      </div>
-                    </div>
-                  </div>
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">Max Marks / Assignment</label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    type="number"
+                    min="5"
+                    max="50"
+                    value={configForm.assignmentMaxMarks}
+                    onChange={(e) => setConfigForm({ ...configForm, assignmentMaxMarks: Number(e.target.value) })}
+                    className="w-20 px-2.5 py-1 border border-gray-200 rounded-lg bg-white text-right font-mono font-bold text-gray-900 focus:outline-none focus:border-black"
+                  />
+                  <span className="text-gray-500 font-bold">m</span>
                 </div>
               </div>
 
-              {/* Card 4: Attendance Thresholds, Deadlines & Lock Permissions */}
-              <div className="bg-white p-5 rounded-2xl border border-gray-200/90 shadow-xs space-y-4">
-                <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                  <div className="flex items-center gap-2">
-                    <CalendarCheck size={16} className="text-amber-600" />
-                    <h3 className="font-bold text-xs text-gray-900 uppercase tracking-wider">
-                      Thresholds, Deadlines & Locking
-                    </h3>
-                  </div>
-                  <span className="text-[10px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded">
-                    Compliance & Control
-                  </span>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  {/* Attendance Shortage Threshold */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-gray-700 font-bold">Attendance Shortage Cutoff</label>
-                      <span className="font-mono font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                        {configForm.attendanceShortageThreshold}% Minimum
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min="65"
-                      max="90"
-                      value={configForm.attendanceShortageThreshold}
-                      onChange={(e) => setConfigForm({ ...configForm, attendanceShortageThreshold: Number(e.target.value) })}
-                      className="w-full accent-black cursor-pointer"
-                    />
-                    <p className="text-[10.5px] text-gray-500 mt-1">
-                      VTU mandates {configForm.subjectCode.includes('L') ? '85%' : '75%'} minimum attendance. Students below this cutoff receive automated early warning alerts.
-                    </p>
-                  </div>
-
-                  {/* Marks Entry Deadline */}
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Marks Entry & Ledger Freeze Deadline</label>
-                    <input
-                      type="date"
-                      value={configForm.marksEntryDeadline}
-                      onChange={(e) => setConfigForm({ ...configForm, marksEntryDeadline: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-900 font-mono text-xs focus:outline-none focus:border-black"
-                    />
-                  </div>
-
-                  {/* Lock & Edit Permissions */}
-                  <div className="pt-2 border-t border-gray-100 space-y-2">
-                    <label className="flex items-center justify-between p-2.5 rounded-xl border border-gray-200 bg-gray-50/60 cursor-pointer">
-                      <div className="flex items-center gap-2">
-                        <Lock size={14} className={configForm.isMarksLocked ? 'text-rose-600' : 'text-gray-400'} />
-                        <div>
-                          <span className="font-bold text-gray-900 block text-xs">Lock Marks Ledger</span>
-                          <span className="text-[10px] text-gray-500">Prevent further score modifications by faculty</span>
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={configForm.isMarksLocked}
-                        onChange={(e) => setConfigForm({ ...configForm, isMarksLocked: e.target.checked })}
-                        className="rounded text-black focus:ring-0 w-4 h-4 cursor-pointer"
-                      />
-                    </label>
-
-                    <label className="flex items-center justify-between p-2.5 rounded-xl border border-gray-200 bg-gray-50/60 cursor-pointer">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 size={14} className={configForm.allowEditingAfterLock ? 'text-emerald-600' : 'text-gray-400'} />
-                        <div>
-                          <span className="font-bold text-gray-900 block text-xs">Allow Dispute Corrections</span>
-                          <span className="text-[10px] text-gray-500">Permit student correction adjudication even while locked</span>
-                        </div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={configForm.allowEditingAfterLock}
-                        onChange={(e) => setConfigForm({ ...configForm, allowEditingAfterLock: e.target.checked })}
-                        className="rounded text-black focus:ring-0 w-4 h-4 cursor-pointer"
-                      />
-                    </label>
-                  </div>
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">Minimum Passing CIE Percentage</label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    type="number"
+                    min="30"
+                    max="75"
+                    value={configForm.passingMarksPercent}
+                    onChange={(e) => setConfigForm({ ...configForm, passingMarksPercent: Number(e.target.value) })}
+                    className="w-20 px-2.5 py-1 border border-gray-200 rounded-lg bg-white text-right font-mono font-bold text-emerald-700 focus:outline-none focus:border-black"
+                  />
+                  <span className="text-emerald-700 font-bold">%</span>
                 </div>
               </div>
+
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">Attendance Shortage Cutoff</label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    type="number"
+                    min="60"
+                    max="90"
+                    value={configForm.attendanceShortageThreshold}
+                    onChange={(e) => setConfigForm({ ...configForm, attendanceShortageThreshold: Number(e.target.value) })}
+                    className="w-20 px-2.5 py-1 border border-gray-200 rounded-lg bg-white text-right font-mono font-bold text-rose-700 focus:outline-none focus:border-black"
+                  />
+                  <span className="text-rose-700 font-bold">%</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/70 border border-gray-200/80">
+                <label className="font-bold text-gray-900">Marks Entry &amp; Ledger Freeze Deadline</label>
+                <input
+                  type="date"
+                  value={configForm.marksEntryDeadline}
+                  onChange={(e) => setConfigForm({ ...configForm, marksEntryDeadline: e.target.value })}
+                  className="px-2.5 py-1 border border-gray-200 rounded-lg bg-white text-gray-900 font-mono text-xs focus:outline-none focus:border-black"
+                />
+              </div>
+
+              <label className="flex items-center justify-between p-3 rounded-xl border border-gray-200 bg-gray-50/60 cursor-pointer">
+                <div className="flex items-center gap-2">
+                  <Lock size={14} className={configForm.isMarksLocked ? 'text-rose-600' : 'text-gray-400'} />
+                  <span className="font-bold text-gray-900">Lock Marks Ledger</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={configForm.isMarksLocked}
+                  onChange={(e) => setConfigForm({ ...configForm, isMarksLocked: e.target.checked })}
+                  className="rounded text-black focus:ring-0 w-4 h-4 cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl border border-gray-200 bg-gray-50/60 cursor-pointer">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={14} className={configForm.allowEditingAfterLock ? 'text-emerald-600' : 'text-gray-400'} />
+                  <span className="font-bold text-gray-900">Allow Dispute Corrections</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={configForm.allowEditingAfterLock}
+                  onChange={(e) => setConfigForm({ ...configForm, allowEditingAfterLock: e.target.checked })}
+                  className="rounded text-black focus:ring-0 w-4 h-4 cursor-pointer"
+                />
+              </label>
             </div>
 
             {/* Bottom Action Bar: Save & Reset */}
-            <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-[11px] text-gray-500">
-                <span>Last Updated: <strong className="text-gray-800">{configForm.lastUpdated}</strong></span>
-                <span className="mx-2">•</span>
-                <span>Configured by: <strong className="text-gray-800">{configForm.updatedBy}</strong></span>
-              </div>
-
-              <div className="flex items-center gap-2.5 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={handleResetAcademicConfig}
-                  className="flex-1 sm:flex-initial px-4 py-2 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-50 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  title="Reset to official VTU autonomous defaults"
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset to VTU Baseline</span>
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 sm:flex-initial px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-                >
-                  <Save size={13} />
-                  <span>Save Configuration</span>
-                </button>
-              </div>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={handleResetAcademicConfig}
+                className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-50 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>Reset to VTU Baseline</span>
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+              >
+                <Save size={13} />
+                <span>Save Configuration</span>
+              </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* TAB 2: ACADEMIC PROFILE & ASSIGNED COURSES */}
+      {/* TAB 2: PROFILE & SECURITY */}
       {teacherSettingsTab === 'profile' && (
         <div className="space-y-4">
-          <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-200/80 shadow-xs space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
-              <div className="flex items-center gap-3 sm:gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-black text-xl shadow-xs shrink-0">
-                  {(facultyProfile.name || 'ST').split(' ').filter(Boolean).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'ST'}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-800 border border-slate-200 px-2 py-0.5 rounded">
-                      Subject Faculty
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">ID: {facultyProfile.employeeId}</span>
-                  </div>
-                  <h3 className="text-lg font-bold text-gray-900 mt-0.5">{facultyProfile.name}</h3>
-                  <p className="text-xs text-gray-500">{facultyProfile.designation} • {facultyProfile.department}</p>
-                </div>
+          <form onSubmit={handleSaveProfile} className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-xs space-y-4 text-xs font-medium">
+            <h3 className="text-sm font-black text-gray-900">Profile</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-gray-700 font-bold mb-1">Full Faculty Name</label>
+                <input
+                  type="text"
+                  value={facultyProfile.name}
+                  onChange={(e) => setFacultyProfile({ ...facultyProfile, name: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 bg-white"
+                />
               </div>
+              <div>
+                <label className="block text-gray-700 font-bold mb-1">Employee / Faculty ID</label>
+                <input
+                  type="text"
+                  disabled
+                  value={facultyProfile.employeeId}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-gray-50 text-gray-500 font-mono cursor-not-allowed"
+                />
+              </div>
+              <div>
+                <label className="block text-gray-700 font-bold mb-1">Official Email</label>
+                <input
+                  type="email"
+                  disabled
+                  value={facultyProfile.email}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-gray-50 text-gray-500 cursor-not-allowed"
+                />
+              </div>
+              <div>
+                <label className="block text-gray-700 font-bold mb-1">Contact Phone</label>
+                <input
+                  type="text"
+                  value={facultyProfile.phone}
+                  onChange={(e) => setFacultyProfile({ ...facultyProfile, phone: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 bg-white font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
               <button
-                onClick={handleSaveProfile}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-xs self-start sm:self-auto cursor-pointer"
+                type="submit"
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-xs cursor-pointer"
               >
                 Save Profile
               </button>
             </div>
+          </form>
 
-            <form
-              onSubmit={handleSaveProfile}
-              className="space-y-4 text-xs font-medium"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Full Faculty Name</label>
-                  <input
-                    type="text"
-                    value={facultyProfile.name}
-                    onChange={(e) => setFacultyProfile({ ...facultyProfile, name: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Employee / Faculty ID</label>
-                  <input
-                    type="text"
-                    disabled
-                    value={facultyProfile.employeeId}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-xl bg-gray-50 text-gray-500 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Official Email Address</label>
-                  <input
-                    type="email"
-                    disabled={isSupabaseConfigured}
-                    value={facultyProfile.email}
-                    onChange={(e) => setFacultyProfile({ ...facultyProfile, email: e.target.value })}
-                    className={`w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 ${isSupabaseConfigured ? 'bg-gray-50 text-gray-500 cursor-not-allowed' : 'bg-white'}`}
-                  />
-                  {isSupabaseConfigured && (
-                    <p className="text-[10px] text-gray-400 mt-0.5">Managed through institutional Supabase Authentication</p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Contact Phone</label>
-                  <input
-                    type="text"
-                    value={facultyProfile.phone}
-                    onChange={(e) => setFacultyProfile({ ...facultyProfile, phone: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 bg-white font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Cabin Location</label>
-                  <input
-                    type="text"
-                    value={facultyProfile.cabin}
-                    onChange={(e) => setFacultyProfile({ ...facultyProfile, cabin: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Office Counseling Hours</label>
-                  <input
-                    type="text"
-                    value={facultyProfile.officeHours}
-                    onChange={(e) => setFacultyProfile({ ...facultyProfile, officeHours: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-xl focus:outline-none focus:border-slate-900 bg-white"
-                  />
-                </div>
-              </div>
-            </form>
+          {/* Account Security: Change Password */}
+          <ChangePasswordCard />
 
-            {/* Assigned Courses Summary */}
-            <div className="pt-3 border-t border-gray-100">
-              <label className="block text-gray-500 text-[10px] font-bold uppercase tracking-wider mb-2">
-                Officially Allotted Courses ({assignedSubjects.length})
-              </label>
-              {assignedSubjects.length === 0 ? (
-                <div className="p-4 bg-slate-50 border border-dashed border-slate-200 rounded-xl text-center text-xs text-slate-400">
-                  No courses currently allotted to your profile.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {assignedSubjects.map((sub, idx) => (
-                    <div key={sub.id || idx} className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl flex items-center justify-between">
-                      <div>
-                        <span className="font-bold text-slate-900 text-xs">{sub.code} • {sub.name}</span>
-                        <p className="text-[11px] text-slate-500">{sub.className} ({sub.studentsCount} Enrolled) • {sub.type} ({sub.credits} Credits)</p>
-                      </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                        {sub.type === 'Lab' ? 'Lab Incharge' : 'Lead Faculty'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Account Session & Sign Out Card */}
-          <div className="bg-white border border-rose-100 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600">
-                  <LogOut size={16} />
-                </span>
-                <h4 className="text-sm font-bold text-gray-900">Faculty Session & Sign Out</h4>
-              </div>
-              <p className="text-xs text-gray-500 max-w-xl">
-                Sign out of the Academio Faculty Workspace on this device. You will need your faculty login credentials to mark attendance and grade assessments.
-              </p>
+          {/* Account Session & Sign Out Row */}
+          <div className="bg-white border border-rose-100 rounded-2xl px-5 py-3.5 shadow-xs flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600">
+                <LogOut size={15} />
+              </span>
+              <h4 className="text-sm font-bold text-gray-900">Account Session &amp; Logout</h4>
             </div>
             <button
+              type="button"
               onClick={() => setIsLogoutModalOpen(true)}
-              className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-2 transition-colors border border-rose-200 shrink-0 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 transition-colors border border-rose-200 shrink-0 cursor-pointer"
             >
               <LogOut size={14} />
-              <span>Sign Out / Logout</span>
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
@@ -4442,6 +4383,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
       ) : (!isSupabaseConfigured || assignedSubjects.length > 0 || currentPage === 'settings') ? (
         <>
           {currentSection === 'my-classes-subjects' && renderMyClasses()}
+          {currentSection === 'student-directory' && renderStudents()}
           {currentSection === 'academic-management' && renderAcademicManagement()}
           {currentSection === 'settings' && renderSettings()}
           {currentSection === 'dashboard' && renderDashboard()}
@@ -4654,9 +4596,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
             </div>
             <div className="py-4 space-y-4 text-xs">
               <div className="flex items-center gap-3">
-                <div className="size-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-lg font-black">
-                  {inspectStudent.name.charAt(0)}
-                </div>
+                <UserAvatar name={inspectStudent.name} size="lg" variant="blue" />
                 <div>
                   <h4 className="font-bold text-sm text-gray-900">{inspectStudent.name}</h4>
                   <p className="font-mono text-gray-500">{inspectStudent.usn}</p>
@@ -4671,13 +4611,13 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                 </div>
                 <div className="flex justify-between font-semibold">
                   <span className="text-gray-500">Subject Attendance:</span>
-                  <span className={inspectStudent.usn === '1RV22CS084' ? 'text-rose-600 font-bold' : 'text-emerald-600 font-bold'}>
+                  <span className={inspectStudent.usn === '2JH22CS084' ? 'text-rose-600 font-bold' : 'text-emerald-600 font-bold'}>
                     {isSupabaseConfigured ? (() => {
                       const stat = studentCourseAttendanceMap.get(inspectStudent.id);
                       if (!stat || stat.rate === null) return <span className="text-gray-400 font-normal italic">No lectures</span>;
                       return `${stat.rate}% (${stat.present} of ${stat.total} lectures)`;
                     })() : (
-                      inspectStudent.usn === '1RV22CS084' ? '71.4% (25 of 35 lectures)' : '88.6% (31 of 35 lectures)'
+                      inspectStudent.usn === '2JH22CS084' ? '71.4% (25 of 35 lectures)' : '88.6% (31 of 35 lectures)'
                     )}
                   </span>
                 </div>
@@ -4743,7 +4683,7 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                     }
                     return `Attendance (${stat.rate}%) and continuous evaluation are satisfactory. Performance is on track for semester examinations.`;
                   })() : (
-                    inspectStudent.usn === '1RV22CS084'
+                    inspectStudent.usn === '2JH22CS084'
                       ? 'Advise student to attend next 5 consecutive lectures to reach VTU 75% exam threshold.'
                       : 'Performance is on track. Advise participation in advanced socket programming mini-project.'
                   )}
@@ -4875,6 +4815,206 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
         </div>
       )}
 
+      {/* Subject Teacher: Add / Enroll Student Modal */}
+      {isTeacherStudentModalOpen && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-black text-white flex items-center justify-center">
+                  <UserPlus size={16} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-gray-900">Manage Classroom Students</h3>
+                  <p className="text-[11px] text-gray-500">Create a student or enroll an existing self-registered student</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTeacherStudentModalOpen(false)}
+                className="p-1 text-gray-400 hover:text-black rounded-lg"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 bg-gray-100 p-1 rounded-xl text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setTeacherStudentTab('create')}
+                className={`flex-1 py-1.5 rounded-lg transition-all ${teacherStudentTab === 'create' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}
+              >
+                Create New Student
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeacherStudentTab('enroll')}
+                className={`flex-1 py-1.5 rounded-lg transition-all ${teacherStudentTab === 'enroll' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}
+              >
+                Enroll Existing Student
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Authorized Classroom *</label>
+              <select
+                value={teacherStudentForm.classId}
+                onChange={(e) => setTeacherStudentForm({ ...teacherStudentForm, classId: e.target.value })}
+                className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold"
+              >
+                {teacherClassrooms.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {teacherStudentTab === 'create' ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const targetClass = teacherClassrooms.find((c) => c.id === teacherStudentForm.classId) || teacherClassrooms[0];
+                  if (!targetClass) {
+                    showToast('No authorized classroom available for enrollment', 'error');
+                    return;
+                  }
+                  const pwErr = validateStrongPassword(teacherStudentForm.password);
+                  if (pwErr) {
+                    showToast(pwErr, 'error');
+                    return;
+                  }
+                  if (teacherStudentForm.password !== teacherStudentForm.confirmPassword) {
+                    showToast('Temporary password and confirm password do not match', 'error');
+                    return;
+                  }
+                  setIsCreatingTeacherStudent(true);
+                  try {
+                    const ok = await addStudent({
+                      name: teacherStudentForm.name,
+                      usn: teacherStudentForm.usn,
+                      email: teacherStudentForm.email,
+                      phone: teacherStudentForm.phone,
+                      branch: teacherStudentForm.department || 'Computer Science & Engineering (CSE)',
+                      semester: 5,
+                      className: targetClass.name,
+                      classId: targetClass.id,
+                      collegeId: 'col-1',
+                      collegeName: 'Jain College of Engineering and Technology, Hubli',
+                      status: 'active',
+                      password: teacherStudentForm.password,
+                    });
+                    if (ok !== false) {
+                      setTeacherStudentForm({
+                        name: '',
+                        usn: '',
+                        email: '',
+                        phone: '+91 98450 00000',
+                        department: 'Computer Science & Engineering (CSE)',
+                        classId: targetClass.id,
+                        password: '',
+                        confirmPassword: '',
+                      });
+                      setIsTeacherStudentModalOpen(false);
+                    }
+                  } finally {
+                    setIsCreatingTeacherStudent(false);
+                  }
+                }}
+                className="space-y-3 text-xs"
+              >
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Full Student Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={teacherStudentForm.name}
+                    onChange={(e) => setTeacherStudentForm({ ...teacherStudentForm, name: e.target.value })}
+                    placeholder="e.g. Aarav Nair"
+                    className="w-full px-3 py-2 border border-gray-200 rounded-xl"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">University USN *</label>
+                    <input
+                      type="text"
+                      required
+                      value={teacherStudentForm.usn}
+                      onChange={(e) => setTeacherStudentForm({ ...teacherStudentForm, usn: e.target.value.toUpperCase() })}
+                      placeholder="e.g. 2JH22CS101"
+                      className="w-full px-3 py-2 border border-gray-200 rounded-xl font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">Phone Number</label>
+                    <input
+                      type="text"
+                      value={teacherStudentForm.phone}
+                      onChange={(e) => setTeacherStudentForm({ ...teacherStudentForm, phone: e.target.value })}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-xl"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Institutional Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={teacherStudentForm.email}
+                    onChange={(e) => setTeacherStudentForm({ ...teacherStudentForm, email: e.target.value })}
+                    placeholder="student@jcet.edu.in"
+                    className="w-full px-3 py-2 border border-gray-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Department *</label>
+                  <DepartmentSelectField
+                    value={teacherStudentForm.department}
+                    onChange={(val) => setTeacherStudentForm({ ...teacherStudentForm, department: val })}
+                    required
+                    selectClassName="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-xs"
+                    inputClassName="w-full px-3 py-2 border border-gray-200 rounded-xl bg-white text-xs"
+                  />
+                </div>
+                <TemporaryPasswordFields
+                  password={teacherStudentForm.password}
+                  confirmPassword={teacherStudentForm.confirmPassword}
+                  onPasswordChange={(val) => setTeacherStudentForm({ ...teacherStudentForm, password: val })}
+                  onConfirmPasswordChange={(val) => setTeacherStudentForm({ ...teacherStudentForm, confirmPassword: val })}
+                />
+                <div className="pt-2 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsTeacherStudentModalOpen(false)}
+                    className="px-4 py-2 border border-gray-200 rounded-xl font-bold text-gray-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isCreatingTeacherStudent}
+                    className="px-4 py-2 bg-black hover:bg-gray-800 text-white rounded-xl font-bold disabled:opacity-50"
+                  >
+                    {isCreatingTeacherStudent ? 'Creating...' : 'Create & Enroll Student'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <EnrollExistingStudentPanel
+                classroomId={teacherStudentForm.classId || teacherClassrooms[0]?.id || ''}
+                classroomName={
+                  teacherClassrooms.find((c) => c.id === teacherStudentForm.classId)?.name ||
+                  teacherClassrooms[0]?.name ||
+                  'Authorized Classroom'
+                }
+                onEnrolled={() => setIsTeacherStudentModalOpen(false)}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Logout Confirmation Dialog */}
       {isLogoutModalOpen && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
@@ -4911,6 +5051,33 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
           </div>
         </div>
       )}
+      <EditSubjectModal
+        subject={editingSubject}
+        isSubmitting={isSubjectActionLoading}
+        onClose={() => setEditingSubject(null)}
+        onSave={async (subjectId, params) => {
+          setIsSubjectActionLoading(true);
+          try {
+            return await updateSubject(subjectId, params);
+          } finally {
+            setIsSubjectActionLoading(false);
+          }
+        }}
+      />
+
+      <DeleteSubjectModal
+        subject={deletingSubject}
+        isSubmitting={isSubjectActionLoading}
+        onClose={() => setDeletingSubject(null)}
+        onConfirm={async (subjectId) => {
+          setIsSubjectActionLoading(true);
+          try {
+            return await deleteSubject(subjectId);
+          } finally {
+            setIsSubjectActionLoading(false);
+          }
+        }}
+      />
     </div>
   );
 };

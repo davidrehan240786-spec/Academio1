@@ -26,6 +26,7 @@ import {
   Info
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { UserAvatar } from '../ui/UserAvatar';
 import { UserRole } from '../../types/academic';
 import { isSupabaseConfigured } from '../../lib/supabase/client';
 
@@ -75,6 +76,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
   const [notificationTab, setNotificationTab] = useState<'alerts' | 'notices' | 'audit'>('alerts');
   const [navHistory, setNavHistory] = useState<string[]>(['dashboard']);
 
@@ -106,8 +108,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
   const activeCollegeCode =
     activeCollege?.code ||
     (currentUser?.profile?.college
-      ? (currentUser.profile.college.includes('RV')
-          ? 'RVCE'
+      ? (currentUser.profile.college.includes('Jain') || currentUser.profile.college.includes('JCET')
+          ? 'JCET'
           : currentUser.profile.college
               .split(' ')
               .map((w: string) => w[0])
@@ -115,9 +117,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
               .join('')
               .toUpperCase()
               .slice(0, 6))
-      : 'ACADEMIO');
+      : 'JCET');
   const pendingRequestsCount = studentJoinRequests?.filter((r) => r.status === 'pending').length || 0;
-  const teacherCorrectionsCount = (correctionRequests || []).filter((r) => (r.subjectCode === '21CS52' || r.subjectCode === '21CSL57') && r.status === 'pending').length;
 
   const visibleAlerts = (isSupabaseConfigured && currentRole === 'student')
     ? alerts.filter((a) => a.studentId === currentUser?.id)
@@ -128,24 +129,24 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
     { id: 'user-management', label: 'Users', icon: Users },
     { id: 'teacher-management', label: 'Teachers', icon: UserCheck },
     { id: 'student-management', label: 'Students', icon: GraduationCap },
-    { id: 'class-teacher-management', label: 'Class Teachers', icon: Shield },
     { id: 'classes-overview', label: 'Classes', icon: FolderTree },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   const classTeacherNavItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'my-classroom', label: 'Classroom', icon: FolderTree },
+    { id: 'my-classroom', label: 'My Classroom', icon: FolderTree },
     { id: 'student-management', label: 'Students', icon: Users, badge: pendingRequestsCount },
-    { id: 'teacher-management', label: 'Teachers', icon: UserCheck },
-    { id: 'academic-management', label: 'Academics', icon: Award },
+    { id: 'academic-management', label: 'Teaching', icon: Award },
+    { id: 'teacher-management', label: 'Faculty & Subjects', icon: UserCheck },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   const teacherNavItems: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'my-classes-subjects', label: 'Classes', icon: BookOpen },
-    { id: 'academic-management', label: 'Academics', icon: CalendarCheck, badge: teacherCorrectionsCount > 0 ? teacherCorrectionsCount : undefined },
+    { id: 'my-classes-subjects', label: 'My Classes', icon: FolderTree },
+    { id: 'student-directory', label: 'Students', icon: Users },
+    { id: 'academic-management', label: 'Teaching', icon: Award },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -180,7 +181,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Class Teacher',
           badgeColor: 'bg-blue-50 text-blue-700 border-blue-200',
           userName: 'Dr. K. Srinivas',
-          sub: '5th Sem CSE-A Coordinator • RVCE'
+          sub: '5th Sem CSE-A Coordinator • JCET'
         };
       case 'teacher':
         return {
@@ -188,7 +189,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Teacher',
           badgeColor: 'bg-slate-100 text-slate-700 border-slate-200',
           userName: 'Prof. Ananya Sharma',
-          sub: 'Computer Networks & DBMS • RVCE'
+          sub: 'Computer Networks & DBMS • JCET'
         };
       case 'student':
         return {
@@ -196,7 +197,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Student',
           badgeColor: 'bg-slate-100 text-slate-700 border-slate-200',
           userName: 'Rahul Sharma',
-          sub: 'USN: 1RV22CS084 • 5th Sem CSE-A'
+          sub: 'USN: 2JH22CS084 • 5th Sem CSE-A'
         };
     }
   };
@@ -282,7 +283,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                 (item.id === 'user-management' && ['user-management', 'users'].includes(currentPage))
               )) ||
               (currentRole === 'teacher' && (
-                (item.id === 'my-classes-subjects' && ['my-classes-subjects', 'student-directory'].includes(currentPage)) ||
                 (item.id === 'academic-management' && ['academic-management', 'attendance', 'ia-marks', 'assignments', 'assignment-marks', 'correction-requests'].includes(currentPage))
               )) ||
               (currentRole === 'class_teacher' && (
@@ -334,14 +334,27 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
 
         {/* Sidebar Footer */}
         <div className="p-2.5 border-t border-slate-100 bg-slate-50/70">
-          <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
             <span className="font-medium truncate">VTU BE CSE • 5th Sem</span>
-            <button
-              onClick={() => showToast('Session logs synced for demonstration', 'info')}
-              className="text-blue-600 font-semibold hover:underline"
-            >
-              Sync
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => showToast('Session logs synced for demonstration', 'info')}
+                className="text-blue-600 font-semibold hover:underline"
+              >
+                Sync
+              </button>
+              {currentRole === 'class_teacher' && (
+                <button
+                  type="button"
+                  onClick={() => setIsLogoutConfirmOpen(true)}
+                  title="Log Out"
+                  aria-label="Log Out"
+                  className="p-1 rounded-md text-rose-600 hover:bg-rose-50 transition-colors"
+                >
+                  <LogOut size={13} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </aside>
@@ -731,9 +744,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
               title="Go to Settings & Profile"
               aria-label="Settings and user profile"
             >
-              <div className="w-6 h-6 rounded-md bg-blue-600 group-hover:bg-blue-700 text-white flex items-center justify-center font-bold text-[11px] shrink-0 shadow-xs transition-colors">
-                {effectiveUserName.charAt(0).toUpperCase()}
-              </div>
+              <UserAvatar name={effectiveUserName} size="xs" variant="blue" />
               <div className="hidden sm:block text-left">
                 <p className="text-xs font-semibold text-slate-900 leading-tight truncate max-w-[110px] group-hover:text-blue-600 transition-colors">
                   {effectiveUserName.split(' ')[0]}
@@ -749,6 +760,46 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           {children}
         </main>
       </div>
+
+      {/* Sidebar Logout Confirmation Dialog */}
+      {isLogoutConfirmOpen && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-white rounded-2xl sm:rounded-3xl max-w-md w-full p-4 sm:p-6 shadow-xl border border-gray-100 animate-in fade-in">
+            <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600 mb-4">
+              <LogOut size={22} />
+            </div>
+            <h3 className="text-base font-bold text-gray-900 mb-1">Confirm Logout</h3>
+            <p className="text-xs text-gray-500 mb-5 leading-relaxed">
+              Are you sure you want to log out of your Class Teacher session? You will need your faculty credentials to sign back in.
+            </p>
+            <div className="flex items-center justify-end gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setIsLogoutConfirmOpen(false)}
+                className="px-4 py-2 border border-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLogoutConfirmOpen(false);
+                  setIsMobileSidebarOpen(false);
+                  if (onLogout) {
+                    onLogout();
+                  } else {
+                    showToast('Logged out of Academio Class Teacher session', 'info');
+                  }
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl flex items-center gap-2 shadow-xs transition-colors"
+              >
+                <LogOut size={13} />
+                <span>Yes, Log Out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Toast Container */}
       <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">

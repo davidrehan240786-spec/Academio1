@@ -21,6 +21,7 @@ export interface ClassTeacher {
   name: string;
   email: string;
   phone: string;
+  identifier?: string;
   collegeId: string;
   collegeName: string;
   department: string;
@@ -36,6 +37,7 @@ export interface SubjectTeacher {
   name: string;
   email: string;
   phone: string;
+  identifier?: string;
   collegeId: string;
   collegeName: string;
   department: string;
@@ -85,6 +87,12 @@ export interface Student {
   avatar?: string;
   mentorName?: string;
   section?: string;
+  guardianName?: string;
+  guardianPhone?: string;
+  guardianEmail?: string;
+  guardianRelation?: string;
+  preferredContactMethod?: 'in_app' | 'email' | 'sms' | 'whatsapp';
+  guardianAlertThreshold?: number;
 }
 
 export interface ClassSection {
@@ -126,6 +134,25 @@ export interface Subject {
   assignedTeacherId?: string;
 }
 
+export type TeachingAssignmentStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled';
+
+export interface TeachingAssignmentRequest {
+  id: string;
+  classroomId: string;
+  classroomName?: string;
+  subjectId: string;
+  subjectCode: string;
+  subjectName: string;
+  teacherId: string;
+  teacherName: string;
+  teacherDepartment?: string;
+  status: TeachingAssignmentStatus;
+  requestedBy?: string;
+  requestedAt: string;
+  respondedAt?: string;
+  responseNote?: string;
+}
+
 export interface ClassroomSubjectAllocation {
   id: string; // `${classroomId}_${subjectId}`
   classroomId: string;
@@ -137,6 +164,11 @@ export interface ClassroomSubjectAllocation {
   teacherName: string;
   teacherDepartment?: string;
   assignedAt?: string;
+  status: TeachingAssignmentStatus;
+  requestedBy?: string;
+  requestedAt?: string;
+  respondedAt?: string;
+  responseNote?: string;
 }
 
 export interface SubjectAttendanceSummary {
@@ -460,5 +492,44 @@ export interface AssessmentHistoryRecord {
   date: string;
   isLocked: boolean;
   status: 'Published' | 'Draft';
+}
+
+export interface TimetableEntry {
+  id: string;
+  classroomId: string;
+  classroomName?: string;
+  subjectId: string;
+  subjectCode: string;
+  subjectName: string;
+  teacherId?: string;
+  teacherName?: string;
+  dayOfWeek: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday';
+  periodNumber: number;
+  startTime: string;
+  endTime: string;
+  roomNumber?: string;
+  collegeId?: string;
+}
+
+export interface FacultyWorkload {
+  teacherId: string;
+  teacherName: string;
+  email: string;
+  phone?: string;
+  department: string;
+  role: 'teacher' | 'class_teacher';
+  assignedClass?: string;
+  totalWeeklyHours: number;
+  assignedSubjectsCount: number;
+  assignedClassroomsCount: number;
+  status: 'underloaded' | 'balanced' | 'overloaded';
+  courses: {
+    subjectCode: string;
+    subjectName: string;
+    classId: string;
+    className: string;
+    hoursPerWeek: number;
+    credits: number;
+  }[];
 }
 

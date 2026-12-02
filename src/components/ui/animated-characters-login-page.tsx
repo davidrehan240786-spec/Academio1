@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useApp } from "../../context/AppContext";
+import { DepartmentSelectField } from "../common/DepartmentSelectField";
+import { validateStrongPassword } from "../../lib/supabase/auth";
 
 interface PupilProps {
   size?: number;
@@ -188,18 +190,6 @@ const EyeBall = ({
   );
 };
 
-const DEPARTMENT_OPTIONS = [
-  "Computer Science and Engineering (CSE)",
-  "Information Science and Engineering (ISE)",
-  "Artificial Intelligence and Machine Learning (AIML)",
-  "Electronics and Communication Engineering (ECE)",
-  "Electrical and Electronics Engineering (EEE)",
-  "Mechanical Engineering (ME)",
-  "Civil Engineering (CE)",
-  "Data Science (DS)",
-  "Cyber Security (CS)",
-] as const;
-
 export type LoginTabType = 'signin' | 'register' | 'verify-email' | 'forgot-password' | 'reset-password';
 
 export function AnimatedLoginPage({ 
@@ -217,6 +207,12 @@ export function AnimatedLoginPage({
     resendVerification,
     isPasswordRecovery,
     setIsPasswordRecovery,
+    mustChangePassword,
+    logout,
+    passwordSetupMode,
+    setPasswordSetupMode,
+    authCallbackError,
+    clearAuthCallbackError,
     requestPasswordReset,
     updatePassword,
   } = useApp();
@@ -260,17 +256,31 @@ export function AnimatedLoginPage({
     return () => clearInterval(interval);
   }, [forgotCooldown]);
 
-  // Sync recovery mode with active tab
+  // Sync recovery / invitation / mandatory first-login password setup mode with active tab
   useEffect(() => {
-    if (isPasswordRecovery && tab !== 'reset-password') {
+    if ((isPasswordRecovery || mustChangePassword) && tab !== 'reset-password') {
       setTab('reset-password');
       setError("");
-      setSuccessMsg("Recovery session active. Please enter your new password.");
+      setSuccessMsg(
+        mustChangePassword
+          ? "First-login password change required. Please replace your temporary password to continue."
+          : passwordSetupMode === 'invite'
+          ? "Invitation verified! Please set your password to activate your faculty account."
+          : "Recovery session active. Please enter your new password."
+      );
     }
-  }, [isPasswordRecovery]);
+  }, [isPasswordRecovery, mustChangePassword, passwordSetupMode]);
+
+  // Surface URL callback errors (expired, invalid, or already-used invite/recovery links)
+  useEffect(() => {
+    if (authCallbackError) {
+      setError(authCallbackError);
+      setSuccessMsg("");
+    }
+  }, [authCallbackError]);
 
   // Sign In state
-  const [email, setEmail] = useState(isSupabaseConfigured ? "" : "ananya.sharma@rvce.edu.in");
+  const [email, setEmail] = useState(isSupabaseConfigured ? "" : "ananya.sharma@jcet.edu.in");
   const [password, setPassword] = useState(isSupabaseConfigured ? "" : "••••••••");
 
   // Register state
@@ -495,11 +505,11 @@ export function AnimatedLoginPage({
       return;
     }
     if (!/^[0-9A-Z]{3,25}$/.test(cleanUsn)) {
-      setError("Invalid USN format. Must be 3 to 25 alphanumeric characters (e.g. 1RV22CS084).");
+      setError("Invalid USN format. Must be 3 to 25 alphanumeric characters (e.g. 2JH22CS084).");
       return;
     }
-    if (!cleanDept) {
-      setError("Please select your department.");
+    if (!cleanDept || cleanDept === 'Others') {
+      setError("Please select or enter your department name.");
       return;
     }
     if (!cleanEmail) {
@@ -529,6 +539,7 @@ export function AnimatedLoginPage({
         phone: cleanPhone,
         semester: semNumber,
         section: cleanSection,
+        college: 'Jain College of Engineering and Technology, Hubli',
       });
       if (!result.success) {
         setError(result.error || "Account creation failed.");
@@ -624,12 +635,9 @@ export function AnimatedLoginPage({
     setError("");
     setSuccessMsg("");
 
-    if (!newPassword) {
-      setError("Please enter a new password.");
-      return;
-    }
-    if (newPassword.length < 6) {
-      setError("Password must be at least 6 characters long.");
+    const strengthError = validateStrongPassword(newPassword);
+    if (strengthError) {
+      setError(strengthError);
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -891,48 +899,54 @@ export function AnimatedLoginPage({
 
           {/* Animated Tab Switcher */}
           <div className="bg-gray-100 p-1 rounded-xl flex items-center mb-6">
-            <button
-              type="button"
-              onClick={() => {
-                if (tab === 'reset-password') {
-                  setIsPasswordRecovery(false);
-                }
-                setTab('signin');
-                setError('');
-                setSuccessMsg('');
-                setShowResendPrompt(false);
-              }}
-              className={cn(
-                "flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5",
-                tab === 'signin' 
-                  ? "bg-white text-black shadow-xs" 
-                  : "text-gray-500 hover:text-black"
-              )}
-            >
-              <LogIn size={14} />
-              <span>Sign In</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (tab === 'reset-password') {
-                  setIsPasswordRecovery(false);
-                }
-                setTab('register');
-                setError('');
-                setSuccessMsg('');
-                setShowResendPrompt(false);
-              }}
-              className={cn(
-                "flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5",
-                tab === 'register' 
-                  ? "bg-white text-black shadow-xs" 
-                  : "text-gray-500 hover:text-black"
-              )}
-            >
-              <UserPlus size={14} />
-              <span>Register</span>
-            </button>
+            {!mustChangePassword && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tab === 'reset-password') {
+                      setIsPasswordRecovery(false);
+                      setPasswordSetupMode(null);
+                    }
+                    clearAuthCallbackError();
+                    setTab('signin');
+                    setError('');
+                    setSuccessMsg('');
+                    setShowResendPrompt(false);
+                  }}
+                  className={cn(
+                    "flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5",
+                    tab === 'signin' 
+                      ? "bg-white text-black shadow-xs" 
+                      : "text-gray-500 hover:text-black"
+                  )}
+                >
+                  <LogIn size={14} />
+                  <span>Sign In</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tab === 'reset-password') {
+                      setIsPasswordRecovery(false);
+                    }
+                    setTab('register');
+                    setError('');
+                    setSuccessMsg('');
+                    setShowResendPrompt(false);
+                  }}
+                  className={cn(
+                    "flex-1 py-2 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5",
+                    tab === 'register' 
+                      ? "bg-white text-black shadow-xs" 
+                      : "text-gray-500 hover:text-black"
+                  )}
+                >
+                  <UserPlus size={14} />
+                  <span>Register</span>
+                </button>
+              </>
+            )}
             {tab === 'verify-email' && (
               <button
                 type="button"
@@ -980,6 +994,20 @@ export function AnimatedLoginPage({
                     className="mt-2 text-xs font-bold text-blue-600 hover:underline block cursor-pointer"
                   >
                     Open Email Verification Screen &rarr;
+                  </button>
+                )}
+                {authCallbackError && tab !== 'forgot-password' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAuthCallbackError();
+                      setTab('forgot-password');
+                      setError('');
+                      setSuccessMsg('');
+                    }}
+                    className="mt-2 text-xs font-bold text-blue-600 hover:underline block cursor-pointer"
+                  >
+                    Request a New Password Reset Link &rarr;
                   </button>
                 )}
               </div>
@@ -1121,7 +1149,7 @@ export function AnimatedLoginPage({
                   <Input
                     id="regId"
                     type="text"
-                    placeholder="e.g. 1RV22CS084"
+                    placeholder="e.g. 2JH22CS084"
                     value={regId}
                     onChange={(e) => setRegId(e.target.value)}
                     onFocus={() => setIsTyping(true)}
@@ -1134,33 +1162,20 @@ export function AnimatedLoginPage({
                   <Label htmlFor="regDept" className="text-[10px] font-black uppercase tracking-wider text-gray-500">
                     Department
                   </Label>
-                  <div className="relative">
-                    <select
-                      id="regDept"
-                      value={regDept}
-                      onChange={(e) => setRegDept(e.target.value)}
-                      onFocus={() => setIsTyping(true)}
-                      onBlur={() => setIsTyping(false)}
-                      required
-                      className={cn(
-                        "flex h-10 w-full appearance-none rounded-xl border border-gray-200 bg-gray-50 px-3 pr-8 font-medium text-xs focus:border-black focus:outline-none focus:ring-1 focus:ring-black transition-colors cursor-pointer truncate",
-                        !regDept ? "text-gray-400" : "text-gray-900"
-                      )}
-                    >
-                      <option value="" disabled className="text-gray-400">
-                        Select Department
-                      </option>
-                      {DEPARTMENT_OPTIONS.map((dept) => (
-                        <option key={dept} value={dept} className="text-gray-900 font-medium">
-                          {dept}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      size={14}
-                      className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400"
-                    />
-                  </div>
+                  <DepartmentSelectField
+                    id="regDept"
+                    value={regDept}
+                    onChange={setRegDept}
+                    onFocus={() => setIsTyping(true)}
+                    onBlur={() => setIsTyping(false)}
+                    required
+                    showChevron
+                    selectClassName={cn(
+                      "flex h-10 w-full appearance-none rounded-xl border border-gray-200 bg-gray-50 px-3 pr-8 font-medium text-xs focus:border-black focus:outline-none focus:ring-1 focus:ring-black transition-colors cursor-pointer truncate",
+                      !regDept ? "text-gray-400" : "text-gray-900"
+                    )}
+                    inputClassName="flex h-10 w-full rounded-xl border border-gray-200 bg-gray-50 px-3 font-medium text-xs text-gray-900 focus:border-black focus:outline-none focus:ring-1 focus:ring-black transition-colors"
+                  />
                 </div>
               </div>
 
@@ -1430,17 +1445,25 @@ export function AnimatedLoginPage({
               </button>
             </form>
           ) : (
-            /* DEDICATED SET NEW PASSWORD SCREEN */
+            /* DEDICATED SET NEW PASSWORD / INVITATION SETUP SCREEN */
             <form onSubmit={handleResetPassword} className="space-y-4 animate-in fade-in duration-300">
               <div className="p-4 rounded-2xl bg-gradient-to-b from-blue-50/80 to-indigo-50/40 border border-blue-100 text-center">
                 <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto shadow-md shadow-blue-500/20 mb-2">
                   <Lock size={22} />
                 </div>
                 <h3 className="text-base font-bold text-gray-900 tracking-tight">
-                  Set New Password
+                  {mustChangePassword
+                    ? 'First-Login Password Change'
+                    : passwordSetupMode === 'invite'
+                    ? 'Complete Account Setup'
+                    : 'Set New Password'}
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Choose a new strong password for your Academio account.
+                  {mustChangePassword
+                    ? 'For security, replace your temporary password before accessing your Academio workspace.'
+                    : passwordSetupMode === 'invite'
+                    ? 'Create a password for your invited Academio account to sign in.'
+                    : 'Choose a new strong password for your Academio account.'}
                 </p>
               </div>
 
@@ -1498,8 +1521,8 @@ export function AnimatedLoginPage({
 
               <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-100 text-[11px] text-gray-500 space-y-1">
                 <p className="font-semibold text-gray-700">Password requirements:</p>
-                <p>• At least 6 characters long</p>
-                <p>• Use a combination of letters, numbers, and symbols for extra safety</p>
+                <p>• At least 8 characters long</p>
+                <p>• Include uppercase, lowercase, a number, and a special character</p>
               </div>
 
               <Button
@@ -1513,14 +1536,20 @@ export function AnimatedLoginPage({
                     <span>Updating Password...</span>
                   </>
                 ) : (
-                  "Update Password & Continue"
+                  passwordSetupMode === 'invite' ? "Set Password & Continue" : "Update Password & Continue"
                 )}
               </Button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setIsPasswordRecovery(false);
+                onClick={async () => {
+                  if (mustChangePassword) {
+                    await logout();
+                  } else {
+                    setIsPasswordRecovery(false);
+                    setPasswordSetupMode(null);
+                  }
+                  clearAuthCallbackError();
                   setError("");
                   setSuccessMsg("");
                   setTab("signin");
@@ -1528,7 +1557,7 @@ export function AnimatedLoginPage({
                 className="w-full py-2.5 text-xs font-semibold text-gray-600 hover:text-black transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft size={13} />
-                <span>Cancel & Back to Sign In</span>
+                <span>{mustChangePassword ? 'Sign Out & Switch Account' : 'Cancel & Back to Sign In'}</span>
               </button>
             </form>
           )}
@@ -1603,7 +1632,7 @@ export function AnimatedLoginPage({
                     <GraduationCap size={14} className="text-amber-600" />
                     <span>Student</span>
                   </div>
-                  <p className="text-[10px] text-gray-500 font-medium truncate mt-0.5">Rahul (1RV22CS084)</p>
+                  <p className="text-[10px] text-gray-500 font-medium truncate mt-0.5">Rahul (2JH22CS084)</p>
                 </button>
               </div>
             </div>

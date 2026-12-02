@@ -8,3 +8,11 @@ export { supabase, isSupabaseConfigured, validateProductionConfig, type Producti
 export * from './types';
 export * from './auth';
 export * from './api';
+export {
+  listTimetables,
+  listTeachingRequests,
+  listMyTeachingRequests,
+  requestSubjectTeacherAssignment,
+  respondToTeachingRequest,
+  cancelTeachingRequest,
+} from './api';

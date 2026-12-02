@@ -31,6 +31,8 @@ import type {
   NotificationRow,
   PersistentAssignmentRow,
   AssignmentSubmissionRow,
+  TimetableRow,
+  TimetableInsert,
   UserRole as DbRole,
 } from './supabase/types';
 
@@ -43,6 +45,7 @@ import type {
   ClassTeacher,
   SubjectTeacher,
   StudentJoinRequest,
+  TimetableEntry,
   AuditLogItem,
   CorrectionRequest,
   AcademicConfig,
@@ -97,7 +100,7 @@ export function classroomToClassSection(
   return {
     id: classroom.id,
     collegeId: classroom.college_id || 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     name: classroom.name,
     semester: Number(classroom.semester) || 0,
     department: 'Computer Science & Engineering',
@@ -145,9 +148,7 @@ export function profileToStudent(
     totalIATestsTaken?: number;
   }
 ): Student {
-  const match = profile.display_name.match(/^(.*?)(?:\s*\((.*?)\))?$/);
-  const parsedName = match?.[1]?.trim() || profile.display_name;
-  const finalUsn = profile.usn?.trim() || match?.[2]?.trim() || '';
+  const finalUsn = profile.usn?.trim() || '';
   const parsedClassSem = classSemester ? Number(classSemester) : 0;
   const resolvedSemester = (profile.semester && profile.semester > 0)
     ? profile.semester
@@ -156,7 +157,7 @@ export function profileToStudent(
   return {
     id: profile.id,
     usn: finalUsn,
-    name: parsedName,
+    name: profile.display_name.trim(),
     email: '',              // From auth.users, not profiles
     phone: profile.phone || '',
     collegeId: 'col-1',
@@ -174,6 +175,12 @@ export function profileToStudent(
     alertsCount: 0,
     status: (profile.status === 'suspended' || profile.status === 'inactive') ? 'inactive' : 'active',
     avatar: profile.avatar_url ?? undefined,
+    guardianName: profile.guardian_name || undefined,
+    guardianPhone: profile.guardian_phone || undefined,
+    guardianEmail: profile.guardian_email || undefined,
+    guardianRelation: profile.guardian_relation || undefined,
+    preferredContactMethod: (profile.preferred_contact_method as any) || 'in_app',
+    guardianAlertThreshold: profile.guardian_alert_threshold ?? 75,
   };
 }
 
@@ -569,6 +576,50 @@ export function submissionRowToSubmissionItem(
     feedback: row.feedback,
     gradedBy: row.graded_by,
     gradedAt: row.graded_at,
+  };
+}
+
+// ─── Timetable Mappers ────────────────────────────────────────────────────────
+
+export function timetableRowToEntry(
+  row: TimetableRow,
+  options?: {
+    classroomName?: string;
+    subjectCode?: string;
+    subjectName?: string;
+    teacherName?: string;
+  }
+): TimetableEntry {
+  return {
+    id: row.id,
+    classroomId: row.classroom_id,
+    classroomName: options?.classroomName,
+    subjectId: row.subject_id,
+    subjectCode: options?.subjectCode || 'SUB',
+    subjectName: options?.subjectName || 'Course Subject',
+    teacherId: row.teacher_id || undefined,
+    teacherName: options?.teacherName,
+    dayOfWeek: row.day_of_week,
+    periodNumber: row.period_number,
+    startTime: row.start_time,
+    endTime: row.end_time,
+    roomNumber: row.room_number || undefined,
+    collegeId: row.college_id || undefined,
+  };
+}
+
+export function entryToTimetableRow(entry: Omit<TimetableEntry, 'id'> & { id?: string }): TimetableInsert {
+  return {
+    id: entry.id,
+    classroom_id: entry.classroomId,
+    subject_id: entry.subjectId,
+    teacher_id: entry.teacherId || null,
+    day_of_week: entry.dayOfWeek,
+    period_number: entry.periodNumber,
+    start_time: entry.startTime,
+    end_time: entry.endTime,
+    room_number: entry.roomNumber || null,
+    college_id: entry.collegeId || null,
   };
 }
 

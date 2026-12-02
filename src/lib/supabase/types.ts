@@ -24,7 +24,14 @@ export type ProfileRow = {
   college: string | null;
   semester: number | null;
   section: string | null;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  guardian_email?: string | null;
+  guardian_relation?: string | null;
+  preferred_contact_method?: 'in_app' | 'email' | 'sms' | 'whatsapp' | null;
+  guardian_alert_threshold?: number | null;
   status: 'active' | 'suspended' | 'inactive';
+  must_change_password?: boolean;
   created_at: string;     // ISO-8601 timestamptz
   updated_at: string;
 };
@@ -63,6 +70,19 @@ export type SubjectTeacherAssignmentRow = {
   subject_id: string;
   teacher_id: string;
   assigned_at: string;
+};
+
+export type SubjectTeachingRequestRow = {
+  id: string;
+  classroom_id: string;
+  subject_id: string;
+  teacher_id: string;
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled';
+  requested_by?: string | null;
+  requested_at: string;
+  responded_at?: string | null;
+  response_note?: string | null;
+  updated_at?: string;
 };
 
 export type StudentEnrollmentRow = {
@@ -322,6 +342,36 @@ export type AssignmentSubmissionUpdate = {
   graded_at?: string | null;
 };
 
+export type TimetableRow = {
+  id: string;
+  classroom_id: string;
+  subject_id: string;
+  teacher_id: string | null;
+  day_of_week: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday';
+  period_number: number;
+  start_time: string;
+  end_time: string;
+  room_number: string | null;
+  college_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TimetableInsert = {
+  id?: string;
+  classroom_id: string;
+  subject_id: string;
+  teacher_id?: string | null;
+  day_of_week: 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday';
+  period_number: number;
+  start_time: string;
+  end_time: string;
+  room_number?: string | null;
+  college_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+};
+
 export type CorrectionRequestInsert = {
   classroom_id: string;
   subject_id: string;
@@ -404,6 +454,26 @@ export interface AdminProvisionUserPayload {
 /**
  * Result returned by the admin-provision-user Edge Function.
  */
+export type SubjectAssessmentConfigRow = {
+  id: string;
+  classroom_id: string;
+  subject_id: string;
+  subject_code: string;
+  ia_test_count: number;
+  ia_max_marks: number;
+  assignment_count: number;
+  assignment_max_marks: number;
+  passing_marks_percent: number;
+  attendance_shortage_threshold: number;
+  is_marks_locked: boolean;
+  updated_by: string | null;
+  updated_at: string;
+};
+
+export type SubjectAssessmentConfigInsert = Omit<SubjectAssessmentConfigRow, 'id' | 'updated_at'> & {
+  updated_at?: string;
+};
+
 export interface ProvisionedUserResult {
   id: string;
   email: string;
@@ -442,7 +512,9 @@ export type ClassroomInsert = Omit<ClassroomRow, 'id' | 'created_at' | 'updated_
   join_code: string;
   status?: 'active' | 'inactive';
 };
-export type ClassroomUpdate = Partial<Omit<ClassroomRow, 'id' | 'created_at' | 'updated_at'>>;
+export type ClassroomUpdate = Partial<Omit<ClassroomRow, 'id' | 'created_at' | 'updated_at'>> & {
+  join_code?: string;
+};
 
 export type SubjectInsert = Omit<SubjectRow, 'id' | 'created_at' | 'updated_at'>;
 export type SubjectUpdate = Partial<Omit<SubjectRow, 'id' | 'created_at' | 'updated_at'>>;
@@ -518,13 +590,19 @@ export interface Database {
       class_teacher_assignments: {
         Row: ClassTeacherAssignmentRow;
         Insert: Omit<ClassTeacherAssignmentRow, 'assigned_at'>;
-        Update: never;
+        Update: Partial<ClassTeacherAssignmentRow>;
         Relationships: [];
       };
       subject_teacher_assignments: {
         Row: SubjectTeacherAssignmentRow;
         Insert: Omit<SubjectTeacherAssignmentRow, 'assigned_at'>;
         Update: never;
+        Relationships: [];
+      };
+      subject_teacher_assignment_requests: {
+        Row: SubjectTeachingRequestRow;
+        Insert: Omit<SubjectTeachingRequestRow, 'id' | 'requested_at' | 'updated_at'>;
+        Update: Partial<Pick<SubjectTeachingRequestRow, 'status' | 'responded_at' | 'response_note'>>;
         Relationships: [];
       };
       student_enrollments: {
@@ -575,6 +653,12 @@ export interface Database {
         Update: AcademicConfigUpdate;
         Relationships: [];
       };
+      subject_assessment_configs: {
+        Row: SubjectAssessmentConfigRow;
+        Insert: SubjectAssessmentConfigInsert;
+        Update: Partial<SubjectAssessmentConfigInsert>;
+        Relationships: [];
+      };
       announcements: {
         Row: AnnouncementRow;
         Insert: AnnouncementInsert;
@@ -597,6 +681,12 @@ export interface Database {
         Row: AssignmentSubmissionRow;
         Insert: AssignmentSubmissionInsert;
         Update: AssignmentSubmissionUpdate;
+        Relationships: [];
+      };
+      timetables: {
+        Row: TimetableRow;
+        Insert: TimetableInsert;
+        Update: Partial<Omit<TimetableRow, 'id' | 'created_at' | 'updated_at'>>;
         Relationships: [];
       };
     };
@@ -707,7 +797,32 @@ export interface Database {
           p_subject_id: string;
           p_teacher_id: string;
         };
-        Returns: SubjectTeacherAssignmentRow;
+        Returns: SubjectTeachingRequestRow;
+      };
+      request_subject_teacher_assignment: {
+        Args: {
+          p_classroom_id: string;
+          p_subject_id: string;
+          p_teacher_id: string;
+        };
+        Returns: SubjectTeachingRequestRow;
+      };
+      respond_to_teaching_request: {
+        Args: {
+          p_classroom_id: string;
+          p_subject_id: string;
+          p_decision: 'accepted' | 'rejected';
+          p_note?: string | null;
+        };
+        Returns: SubjectTeachingRequestRow;
+      };
+      cancel_teaching_request: {
+        Args: {
+          p_classroom_id: string;
+          p_subject_id: string;
+          p_teacher_id: string;
+        };
+        Returns: boolean;
       };
       admin_remove_subject_teacher: {
         Args: {
@@ -739,8 +854,72 @@ export interface Database {
         };
         Returns: AuditLogRow;
       };
+      transfer_student_classroom: {
+        Args: {
+          p_student_id: string;
+          p_target_classroom_id: string;
+        };
+        Returns: { success: boolean; new_classroom_id: string; new_semester: number | null; new_section: string };
+      };
+      admin_promote_classroom_students: {
+        Args: {
+          p_source_classroom_id: string;
+          p_target_semester: number;
+          p_target_classroom_id?: string | null;
+        };
+        Returns: { success: boolean; promoted_count: number };
+      };
+      respond_and_apply_correction_request: {
+        Args: {
+          p_request_id: string;
+          p_decision: 'approved' | 'rejected';
+          p_note: string;
+          p_apply_ledger?: boolean;
+        };
+        Returns: { success: boolean; ledger_updated: boolean };
+      };
+      sync_caller_admin_profile: {
+        Args: {
+          p_display_name?: string | null;
+          p_college?: string | null;
+        };
+        Returns: { success: boolean; id: string; role: string; status: string; college: string };
+      };
+      admin_set_must_change_password: {
+        Args: {
+          p_target_user_id: string;
+          p_must_change?: boolean;
+        };
+        Returns: ProfileRow;
+      };
+      list_college_students_for_enrollment: {
+        Args: {
+          p_classroom_id: string;
+          p_search?: string | null;
+        };
+        Returns: {
+          id: string;
+          display_name: string;
+          usn: string | null;
+          department: string | null;
+          semester: number | null;
+          section: string | null;
+        }[];
+      };
+      enroll_student_in_classroom: {
+        Args: {
+          p_classroom_id: string;
+          p_student_id: string;
+        };
+        Returns: StudentEnrollmentRow;
+      };
+      admin_list_user_emails: {
+        Args: Record<string, never>;
+        Returns: { id: string; email: string }[];
+      };
     };
     Enums: Record<string, never>;
   };
 }
+
 

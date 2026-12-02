@@ -22,24 +22,25 @@ import {
   AuditLogItem,
   StudentJoinRequest,
   SubjectAssessmentConfig,
-  AssessmentHistoryRecord
+  AssessmentHistoryRecord,
+  TimetableEntry,
 } from '../types/academic';
 
 export const initialColleges: College[] = [
   {
     id: 'col-1',
-    name: 'RV College of Engineering',
-    code: 'RVCE-01',
+    name: 'Jain College of Engineering and Technology, Hubli',
+    code: 'JCET-01',
     contactPerson: 'Dr. K. N. Subramanya (Principal)',
-    email: 'principal@rvce.edu.in',
+    email: 'principal@jcet.edu.in',
     phone: '+91 80 6717 8000',
-    address: 'Mysore Road, RV Vidyanikethan Post, Bengaluru, Karnataka 560059',
+    address: 'Unkal Lake Road, Hubli, Karnataka 580031',
     totalClasses: 18,
     totalTeachers: 42,
     totalStudents: 1040,
     status: 'active',
-    affiliation: 'VTU Autonomous',
-    establishedYear: 1963
+    affiliation: 'VTU Affiliated',
+    establishedYear: 2017
   },
   {
     id: 'col-2',
@@ -82,9 +83,9 @@ export const initialDepartments: Department[] = [
 ];
 
 export const initialClasses: ClassSection[] = [
-  { id: 'cls-1', collegeId: 'col-1', collegeName: 'RV College of Engineering', name: '5th Sem CSE - Section A', semester: 5, department: 'CSE', section: 'A', totalStudents: 64, classTeacherId: 'ct-1', classTeacherName: 'Dr. K. Srinivas', roomNumber: 'CS-302', academicYear: '2025-26' },
-  { id: 'cls-2', collegeId: 'col-1', collegeName: 'RV College of Engineering', name: '5th Sem CSE - Section B', semester: 5, department: 'CSE', section: 'B', totalStudents: 62, classTeacherId: 'ct-2', classTeacherName: 'Prof. Ramesh Rao', roomNumber: 'CS-304', academicYear: '2025-26' },
-  { id: 'cls-3', collegeId: 'col-1', collegeName: 'RV College of Engineering', name: '3rd Sem CSE - Section A', semester: 3, department: 'CSE', section: 'A', totalStudents: 66, classTeacherId: 'ct-3', classTeacherName: 'Dr. Geetha V.', roomNumber: 'CS-201', academicYear: '2025-26' },
+  { id: 'cls-1', collegeId: 'col-1', collegeName: 'Jain College of Engineering and Technology, Hubli', name: '5th Sem CSE - Section A', semester: 5, department: 'CSE', section: 'A', totalStudents: 64, classTeacherId: 'ct-1', classTeacherName: 'Dr. K. Srinivas', roomNumber: 'CS-302', academicYear: '2025-26' },
+  { id: 'cls-2', collegeId: 'col-1', collegeName: 'Jain College of Engineering and Technology, Hubli', name: '5th Sem CSE - Section B', semester: 5, department: 'CSE', section: 'B', totalStudents: 62, classTeacherId: 'ct-2', classTeacherName: 'Prof. Ramesh Rao', roomNumber: 'CS-304', academicYear: '2025-26' },
+  { id: 'cls-3', collegeId: 'col-1', collegeName: 'Jain College of Engineering and Technology, Hubli', name: '3rd Sem CSE - Section A', semester: 3, department: 'CSE', section: 'A', totalStudents: 66, classTeacherId: 'ct-3', classTeacherName: 'Dr. Geetha V.', roomNumber: 'CS-201', academicYear: '2025-26' },
   { id: 'cls-4', collegeId: 'col-2', collegeName: 'BMS College of Engineering', name: '5th Sem CSE - Section A', semester: 5, department: 'CSE', section: 'A', totalStudents: 60, classTeacherId: 'ct-4', classTeacherName: 'Dr. Ashok Kumar', roomNumber: 'BMS-104', academicYear: '2025-26' },
   { id: 'cls-5', collegeId: 'col-3', collegeName: 'Bangalore Institute of Technology', name: '5th Sem CSE - Section A', semester: 5, department: 'CSE', section: 'A', totalStudents: 58, classTeacherId: 'ct-5', classTeacherName: 'Prof. S. Mahesh', roomNumber: 'BIT-204', academicYear: '2025-26' }
 ];
@@ -99,9 +100,9 @@ export const initialSubjects: Subject[] = [
 ];
 
 export const initialClassTeachers: ClassTeacher[] = [
-  { id: 'ct-1', name: 'Dr. K. Srinivas', email: 'srinivas.k@rvce.edu.in', phone: '+91 98450 12345', collegeId: 'col-1', collegeName: 'RV College of Engineering', department: 'Computer Science & Engineering', assignedClass: '5th Sem CSE - Section A', assignedClassId: 'cls-1', totalStudents: 64, status: 'active', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80' },
-  { id: 'ct-2', name: 'Prof. Ramesh Rao', email: 'ramesh.rao@rvce.edu.in', phone: '+91 98451 23456', collegeId: 'col-1', collegeName: 'RV College of Engineering', department: 'Computer Science & Engineering', assignedClass: '5th Sem CSE - Section B', assignedClassId: 'cls-2', totalStudents: 62, status: 'active', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80' },
-  { id: 'ct-3', name: 'Dr. Geetha V.', email: 'geetha.v@rvce.edu.in', phone: '+91 98452 34567', collegeId: 'col-1', collegeName: 'RV College of Engineering', department: 'Computer Science & Engineering', assignedClass: '3rd Sem CSE - Section A', assignedClassId: 'cls-3', totalStudents: 66, status: 'active', avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=150&q=80' },
+  { id: 'ct-1', name: 'Dr. K. Srinivas', email: 'srinivas.k@jcet.edu.in', phone: '+91 98450 12345', collegeId: 'col-1', collegeName: 'Jain College of Engineering and Technology, Hubli', department: 'Computer Science & Engineering', assignedClass: '5th Sem CSE - Section A', assignedClassId: 'cls-1', totalStudents: 64, status: 'active', avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80' },
+  { id: 'ct-2', name: 'Prof. Ramesh Rao', email: 'ramesh.rao@jcet.edu.in', phone: '+91 98451 23456', collegeId: 'col-1', collegeName: 'Jain College of Engineering and Technology, Hubli', department: 'Computer Science & Engineering', assignedClass: '5th Sem CSE - Section B', assignedClassId: 'cls-2', totalStudents: 62, status: 'active', avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80' },
+  { id: 'ct-3', name: 'Dr. Geetha V.', email: 'geetha.v@jcet.edu.in', phone: '+91 98452 34567', collegeId: 'col-1', collegeName: 'Jain College of Engineering and Technology, Hubli', department: 'Computer Science & Engineering', assignedClass: '3rd Sem CSE - Section A', assignedClassId: 'cls-3', totalStudents: 66, status: 'active', avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=150&q=80' },
   { id: 'ct-4', name: 'Dr. Ashok Kumar', email: 'ashok.k@bmsce.ac.in', phone: '+91 98453 45678', collegeId: 'col-2', collegeName: 'BMS College of Engineering', department: 'Computer Science & Engineering', assignedClass: '5th Sem CSE - Section A', assignedClassId: 'cls-4', totalStudents: 60, status: 'active', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=150&q=80' },
   { id: 'ct-5', name: 'Prof. S. Mahesh', email: 'mahesh.s@bit-bangalore.edu.in', phone: '+91 98454 56789', collegeId: 'col-3', collegeName: 'Bangalore Institute of Technology', department: 'Computer Science & Engineering', assignedClass: '5th Sem CSE - Section A', assignedClassId: 'cls-5', totalStudents: 58, status: 'active', avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=150&q=80' }
 ];
@@ -110,10 +111,10 @@ export const initialSubjectTeachers: SubjectTeacher[] = [
   {
     id: 't-1',
     name: 'Prof. Ananya Sharma',
-    email: 'ananya.sharma@rvce.edu.in',
+    email: 'ananya.sharma@jcet.edu.in',
     phone: '+91 98860 11223',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     department: 'Computer Science & Engineering',
     assignedSubjects: [
       { code: '21CS52', name: 'Computer Networks', classId: 'cls-1', className: '5th Sem CSE-A' },
@@ -126,10 +127,10 @@ export const initialSubjectTeachers: SubjectTeacher[] = [
   {
     id: 't-2',
     name: 'Dr. K. Srinivas',
-    email: 'srinivas.k@rvce.edu.in',
+    email: 'srinivas.k@jcet.edu.in',
     phone: '+91 98450 12345',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     department: 'Computer Science & Engineering',
     assignedSubjects: [
       { code: '21CS53', name: 'Database Management Systems', classId: 'cls-1', className: '5th Sem CSE-A' },
@@ -141,10 +142,10 @@ export const initialSubjectTeachers: SubjectTeacher[] = [
   {
     id: 't-3',
     name: 'Prof. Prakash Rao',
-    email: 'prakash.rao@rvce.edu.in',
+    email: 'prakash.rao@jcet.edu.in',
     phone: '+91 98862 33445',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     department: 'Computer Science & Engineering',
     assignedSubjects: [
       { code: '21CS54', name: 'Theory of Computation', classId: 'cls-1', className: '5th Sem CSE-A' }
@@ -155,10 +156,10 @@ export const initialSubjectTeachers: SubjectTeacher[] = [
   {
     id: 't-4',
     name: 'Prof. Mohan K.',
-    email: 'mohan.k@rvce.edu.in',
+    email: 'mohan.k@jcet.edu.in',
     phone: '+91 98863 44556',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     department: 'Computer Science & Engineering',
     assignedSubjects: [
       { code: '21CS51', name: 'Management & Entrepreneurship', classId: 'cls-1', className: '5th Sem CSE-A' }
@@ -213,12 +214,12 @@ export const initialTeacherCourses: TeacherCourse[] = [
 export const initialStudents: Student[] = [
   {
     id: 'stu-1',
-    usn: '1RV22CS084',
+    usn: '2JH22CS084',
     name: 'Rahul Sharma',
-    email: 'rahul.cs22@rvce.edu.in',
+    email: 'rahul.cs22@jcet.edu.in',
     phone: '+91 98765 43210',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     classId: 'cls-1',
     className: '5th Sem CSE - Section A',
     semester: 5,
@@ -230,16 +231,22 @@ export const initialStudents: Student[] = [
     alertsCount: 2,
     status: 'active',
     avatar: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=150&q=80',
-    mentorName: 'Dr. K. Srinivas'
+    mentorName: 'Dr. K. Srinivas',
+    guardianName: 'Ramesh Sharma',
+    guardianPhone: '+91 98451 12345',
+    guardianEmail: 'ramesh.sharma@gmail.com',
+    guardianRelation: 'Father',
+    preferredContactMethod: 'sms',
+    guardianAlertThreshold: 75
   },
   {
     id: 'stu-2',
-    usn: '1RV22CS085',
+    usn: '2JH22CS085',
     name: 'Ananya Deshmukh',
-    email: 'ananya.cs22@rvce.edu.in',
+    email: 'ananya.cs22@jcet.edu.in',
     phone: '+91 98765 43211',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     classId: 'cls-1',
     className: '5th Sem CSE - Section A',
     semester: 5,
@@ -251,37 +258,49 @@ export const initialStudents: Student[] = [
     alertsCount: 0,
     status: 'active',
     avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=150&q=80',
-    mentorName: 'Dr. K. Srinivas'
+    mentorName: 'Dr. K. Srinivas',
+    guardianName: 'Prakash Deshmukh',
+    guardianPhone: '+91 98452 23456',
+    guardianEmail: 'prakash.d@gmail.com',
+    guardianRelation: 'Father',
+    preferredContactMethod: 'in_app',
+    guardianAlertThreshold: 75
   },
   {
     id: 'stu-3',
-    usn: '1RV22CS086',
+    usn: '2JH22CS086',
     name: 'Karthik Gowda',
-    email: 'karthik.cs22@rvce.edu.in',
+    email: 'karthik.cs22@jcet.edu.in',
     phone: '+91 98765 43212',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     classId: 'cls-1',
     className: '5th Sem CSE - Section A',
     semester: 5,
     branch: 'CSE',
-    overallAttendance: 71.2,
-    totalClassesAttended: 131,
+    overallAttendance: 72.8,
+    totalClassesAttended: 134,
     totalClassesHeld: 184,
-    avgIA: 58.0,
+    avgIA: 64.0,
     alertsCount: 3,
     status: 'active',
     avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
-    mentorName: 'Dr. K. Srinivas'
+    mentorName: 'Prof. Ananya Sharma',
+    guardianName: 'Sunita Gowda',
+    guardianPhone: '+91 98453 34567',
+    guardianEmail: 'sunita.gowda@yahoo.com',
+    guardianRelation: 'Mother',
+    preferredContactMethod: 'email',
+    guardianAlertThreshold: 80
   },
   {
     id: 'stu-4',
-    usn: '1RV22CS087',
+    usn: '2JH22CS087',
     name: 'Sneha Patel',
-    email: 'sneha.cs22@rvce.edu.in',
+    email: 'sneha.cs22@jcet.edu.in',
     phone: '+91 98765 43213',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     classId: 'cls-1',
     className: '5th Sem CSE - Section A',
     semester: 5,
@@ -297,12 +316,12 @@ export const initialStudents: Student[] = [
   },
   {
     id: 'stu-5',
-    usn: '1RV22CS088',
+    usn: '2JH22CS088',
     name: 'Mohammed Zaid',
-    email: 'zaid.cs22@rvce.edu.in',
+    email: 'zaid.cs22@jcet.edu.in',
     phone: '+91 98765 43214',
     collegeId: 'col-1',
-    collegeName: 'RV College of Engineering',
+    collegeName: 'Jain College of Engineering and Technology, Hubli',
     classId: 'cls-1',
     className: '5th Sem CSE - Section A',
     semester: 5,
@@ -382,7 +401,7 @@ export const initialAlerts: AcademicAlert[] = [
   {
     id: 'alt-1',
     studentId: 'stu-1',
-    studentUsn: '1RV22CS084',
+    studentUsn: '2JH22CS084',
     studentName: 'Rahul Sharma',
     collegeId: 'col-1',
     classId: 'cls-1',
@@ -402,7 +421,7 @@ export const initialAlerts: AcademicAlert[] = [
   {
     id: 'alt-2',
     studentId: 'stu-1',
-    studentUsn: '1RV22CS084',
+    studentUsn: '2JH22CS084',
     studentName: 'Rahul Sharma',
     collegeId: 'col-1',
     classId: 'cls-1',
@@ -422,7 +441,7 @@ export const initialAlerts: AcademicAlert[] = [
   {
     id: 'alt-3',
     studentId: 'stu-3',
-    studentUsn: '1RV22CS086',
+    studentUsn: '2JH22CS086',
     studentName: 'Karthik Gowda',
     collegeId: 'col-1',
     classId: 'cls-1',
@@ -442,7 +461,7 @@ export const initialAlerts: AcademicAlert[] = [
   {
     id: 'alt-4',
     studentId: 'stu-5',
-    studentUsn: '1RV22CS088',
+    studentUsn: '2JH22CS088',
     studentName: 'Mohammed Zaid',
     collegeId: 'col-1',
     classId: 'cls-1',
@@ -593,7 +612,7 @@ export const initialCorrectionRequests: CorrectionRequest[] = [
   {
     id: 'req-1',
     studentId: 'stu-1',
-    studentUsn: '1RV22CS084',
+    studentUsn: '2JH22CS084',
     studentName: 'Rahul Sharma',
     classId: 'cls-1',
     className: '5th Sem CSE-A',
@@ -609,7 +628,7 @@ export const initialCorrectionRequests: CorrectionRequest[] = [
   {
     id: 'req-2',
     studentId: 'stu-5',
-    studentUsn: '1RV22CS088',
+    studentUsn: '2JH22CS088',
     studentName: 'Mohammed Zaid',
     classId: 'cls-1',
     className: '5th Sem CSE-A',
@@ -667,9 +686,9 @@ export const initialAnnouncements: Announcement[] = [
 export const initialActivityLogs: ActivityLog[] = [
   { id: 'log-1', collegeId: 'col-1', action: 'Attendance Recorded', performedBy: 'Prof. Ananya Sharma', role: 'Teacher', timestamp: '2026-10-13 09:30 AM', details: 'Recorded session attendance for 5th Sem CSE-A (Computer Networks) - 58/64 present.' },
   { id: 'log-2', collegeId: 'col-1', action: 'IA-2 Marks Uploaded', performedBy: 'Dr. K. Srinivas', role: 'Teacher', timestamp: '2026-10-12 04:15 PM', details: 'Entered IA-2 marks for 64 students in Database Management Systems.' },
-  { id: 'log-3', collegeId: 'col-1', action: 'Critical Alert Raised', performedBy: 'Rule Engine', role: 'System', timestamp: '2026-10-11 11:00 AM', details: 'Attendance < 75% triggered for 1RV22CS086 (Karthik Gowda) in TOC.' },
+  { id: 'log-3', collegeId: 'col-1', action: 'Critical Alert Raised', performedBy: 'Rule Engine', role: 'System', timestamp: '2026-10-11 11:00 AM', details: 'Attendance < 75% triggered for 2JH22CS086 (Karthik Gowda) in TOC.' },
   { id: 'log-4', collegeId: 'col-2', action: 'Class Teacher Assigned', performedBy: 'Admin (Me)', role: 'Admin', timestamp: '2026-10-10 02:40 PM', details: 'Assigned Dr. Ashok Kumar as Class Teacher for 5th Sem CSE-A at BMSCE.' },
-  { id: 'log-5', collegeId: 'col-1', action: 'Correction Request Approved', performedBy: 'Dr. K. Srinivas', role: 'Class Teacher', timestamp: '2026-10-09 01:20 PM', details: 'Approved IA mark correction request for Mohammed Zaid (1RV22CS088).' }
+  { id: 'log-5', collegeId: 'col-1', action: 'Correction Request Approved', performedBy: 'Dr. K. Srinivas', role: 'Class Teacher', timestamp: '2026-10-09 01:20 PM', details: 'Approved IA mark correction request for Mohammed Zaid (2JH22CS088).' }
 ];
 
 export const initialAcademicConfig: AcademicConfig = {
@@ -677,10 +696,15 @@ export const initialAcademicConfig: AcademicConfig = {
   attendanceWarningPercent: 80,
   attendanceCriticalPercent: 65,
   iaWarningThresholdPercent: 40,
-  academicYear: '2025-26',
+  academicYear: '2026-27',
   semesterType: 'Odd',
   alertEvaluationFrequency: 'Daily',
-  autoNotifyMentors: true
+  autoNotifyMentors: true,
+  collegeName: 'Jain College of Engineering and Technology, Hubli',
+  collegeCode: 'JCET',
+  affiliation: 'Visvesvaraya Technological University (VTU)',
+  contactEmail: 'principal@jcet.edu.in',
+  departments: ['CSE', 'ISE', 'ECE', 'AIML', 'EEE', 'ME', 'CIVIL', 'Others']
 };
 
 export const initialUserAccounts: UserAccount[] = [
@@ -700,7 +724,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-ct-1',
     name: 'Dr. K. Srinivas',
-    email: 'srinivas.k@rvce.edu.in',
+    email: 'srinivas.k@jcet.edu.in',
     identifier: 'EMP-CSE-012',
     role: 'class_teacher',
     department: 'Computer Science & Engineering',
@@ -715,7 +739,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-ct-2',
     name: 'Prof. Ramesh Rao',
-    email: 'ramesh.rao@rvce.edu.in',
+    email: 'ramesh.rao@jcet.edu.in',
     identifier: 'EMP-CSE-015',
     role: 'class_teacher',
     department: 'Computer Science & Engineering',
@@ -730,7 +754,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-ct-3',
     name: 'Dr. Geetha V.',
-    email: 'geetha.v@rvce.edu.in',
+    email: 'geetha.v@jcet.edu.in',
     identifier: 'EMP-CSE-018',
     role: 'class_teacher',
     department: 'Computer Science & Engineering',
@@ -745,7 +769,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-ct-4',
     name: 'Prof. Vidya Sagar',
-    email: 'vidya.sagar@rvce.edu.in',
+    email: 'vidya.sagar@jcet.edu.in',
     identifier: 'EMP-CSE-024',
     role: 'class_teacher',
     department: 'Computer Science & Engineering',
@@ -760,7 +784,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-tch-1',
     name: 'Prof. Ananya Sharma',
-    email: 'ananya.sharma@rvce.edu.in',
+    email: 'ananya.sharma@jcet.edu.in',
     identifier: 'EMP-CSE-020',
     role: 'teacher',
     department: 'Computer Science & Engineering',
@@ -773,7 +797,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-tch-2',
     name: 'Prof. Prakash Rao',
-    email: 'prakash.rao@rvce.edu.in',
+    email: 'prakash.rao@jcet.edu.in',
     identifier: 'EMP-CSE-022',
     role: 'teacher',
     department: 'Computer Science & Engineering',
@@ -786,7 +810,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-tch-3',
     name: 'Prof. Mohan K.',
-    email: 'mohan.k@rvce.edu.in',
+    email: 'mohan.k@jcet.edu.in',
     identifier: 'EMP-MBA-005',
     role: 'teacher',
     department: 'Management & Humanities',
@@ -799,7 +823,7 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-tch-4',
     name: 'Prof. Deepa N.',
-    email: 'deepa.n@rvce.edu.in',
+    email: 'deepa.n@jcet.edu.in',
     identifier: 'EMP-CSE-031',
     role: 'teacher',
     department: 'Computer Science & Engineering',
@@ -812,8 +836,8 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-stu-1',
     name: 'Rahul Sharma',
-    email: 'rahul.sharma@student.rvce.edu.in',
-    identifier: '1RV22CS084',
+    email: 'rahul.sharma@student.jcet.edu.in',
+    identifier: '2JH22CS084',
     role: 'student',
     department: 'Computer Science & Engineering',
     status: 'active',
@@ -827,8 +851,8 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-stu-2',
     name: 'Sneha Patil',
-    email: 'sneha.patil@student.rvce.edu.in',
-    identifier: '1RV22CS085',
+    email: 'sneha.patil@student.jcet.edu.in',
+    identifier: '2JH22CS085',
     role: 'student',
     department: 'Computer Science & Engineering',
     status: 'active',
@@ -842,8 +866,8 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-stu-3',
     name: 'Karthik Gowda',
-    email: 'karthik.gowda@student.rvce.edu.in',
-    identifier: '1RV22CS086',
+    email: 'karthik.gowda@student.jcet.edu.in',
+    identifier: '2JH22CS086',
     role: 'student',
     department: 'Computer Science & Engineering',
     status: 'active',
@@ -857,8 +881,8 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-stu-4',
     name: 'Priya Nair',
-    email: 'priya.nair@student.rvce.edu.in',
-    identifier: '1RV22CS087',
+    email: 'priya.nair@student.jcet.edu.in',
+    identifier: '2JH22CS087',
     role: 'student',
     department: 'Computer Science & Engineering',
     status: 'active',
@@ -872,8 +896,8 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-stu-5',
     name: 'Mohammed Zaid',
-    email: 'mohammed.zaid@student.rvce.edu.in',
-    identifier: '1RV22CS088',
+    email: 'mohammed.zaid@student.jcet.edu.in',
+    identifier: '2JH22CS088',
     role: 'student',
     department: 'Computer Science & Engineering',
     status: 'active',
@@ -887,8 +911,8 @@ export const initialUserAccounts: UserAccount[] = [
   {
     id: 'usr-stu-6',
     name: 'Ananya Hegde',
-    email: 'ananya.hegde@student.rvce.edu.in',
-    identifier: '1RV22CS089',
+    email: 'ananya.hegde@student.jcet.edu.in',
+    identifier: '2JH22CS089',
     role: 'student',
     department: 'Computer Science & Engineering',
     status: 'inactive',
@@ -948,7 +972,7 @@ export const initialAuditLogs: AuditLogItem[] = [
     performedBy: 'Administrator (Rehan)',
     performerRole: 'Administrator',
     action: 'User Account Created',
-    targetResource: 'Karthik Gowda (1RV22CS086)',
+    targetResource: 'Karthik Gowda (2JH22CS086)',
     status: 'success',
     details: 'Registered student user in 5th Sem CSE-A with USN verification.'
   },
@@ -968,8 +992,8 @@ export const initialStudentJoinRequests: StudentJoinRequest[] = [
   {
     id: 'sjr-1',
     studentName: 'Rohit Verma',
-    usn: '1RV22CS102',
-    email: 'rohit.verma22@rvce.edu.in',
+    usn: '2JH22CS102',
+    email: 'rohit.verma22@jcet.edu.in',
     phone: '+91 98450 11223',
     branch: 'CSE',
     semester: 5,
@@ -981,8 +1005,8 @@ export const initialStudentJoinRequests: StudentJoinRequest[] = [
   {
     id: 'sjr-2',
     studentName: 'Pooja Hegde',
-    usn: '1RV22CS105',
-    email: 'pooja.h22@rvce.edu.in',
+    usn: '2JH22CS105',
+    email: 'pooja.h22@jcet.edu.in',
     phone: '+91 98450 33445',
     branch: 'CSE',
     semester: 5,
@@ -994,8 +1018,8 @@ export const initialStudentJoinRequests: StudentJoinRequest[] = [
   {
     id: 'sjr-3',
     studentName: 'Vikramaditya Rao',
-    usn: '1RV22CS101',
-    email: 'vikram.rao22@rvce.edu.in',
+    usn: '2JH22CS101',
+    email: 'vikram.rao22@jcet.edu.in',
     phone: '+91 98450 55667',
     branch: 'CSE',
     semester: 5,
@@ -1007,8 +1031,8 @@ export const initialStudentJoinRequests: StudentJoinRequest[] = [
   {
     id: 'sjr-4',
     studentName: 'Siddharth M',
-    usn: '1RV22EC044',
-    email: 'siddharth.m22@rvce.edu.in',
+    usn: '2JH22EC044',
+    email: 'siddharth.m22@jcet.edu.in',
     phone: '+91 98450 77889',
     branch: 'ECE',
     semester: 5,
@@ -1266,5 +1290,40 @@ export const initialAssessmentHistory: AssessmentHistoryRecord[] = [
     isLocked: true,
     status: 'Published'
   }
+];
+
+export const initialTimetables: TimetableEntry[] = [
+  // Monday
+  { id: 'tt-1', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-1', subjectCode: '21CS51', subjectName: 'Management & Entrepreneurship', teacherId: 't-4', teacherName: 'Prof. Mohan K.', dayOfWeek: 'Monday', periodNumber: 1, startTime: '09:00', endTime: '10:00', roomNumber: 'CS-302' },
+  { id: 'tt-2', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-2', subjectCode: '21CS52', subjectName: 'Computer Networks', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Monday', periodNumber: 2, startTime: '10:00', endTime: '11:00', roomNumber: 'CS-302' },
+  { id: 'tt-3', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-3', subjectCode: '21CS53', subjectName: 'Database Management Systems', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Monday', periodNumber: 3, startTime: '11:15', endTime: '12:15', roomNumber: 'CS-302' },
+  { id: 'tt-4', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-4', subjectCode: '21CS54', subjectName: 'Theory of Computation', teacherId: 't-3', teacherName: 'Prof. Prakash Rao', dayOfWeek: 'Monday', periodNumber: 4, startTime: '12:15', endTime: '13:15', roomNumber: 'CS-302' },
+  { id: 'tt-5', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-5', subjectCode: '21CSL57', subjectName: 'Computer Networks Laboratory', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Monday', periodNumber: 5, startTime: '14:00', endTime: '15:00', roomNumber: 'Lab-2' },
+  { id: 'tt-6', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-5', subjectCode: '21CSL57', subjectName: 'Computer Networks Laboratory', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Monday', periodNumber: 6, startTime: '15:00', endTime: '16:00', roomNumber: 'Lab-2' },
+
+  // Tuesday
+  { id: 'tt-7', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-2', subjectCode: '21CS52', subjectName: 'Computer Networks', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Tuesday', periodNumber: 1, startTime: '09:00', endTime: '10:00', roomNumber: 'CS-302' },
+  { id: 'tt-8', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-3', subjectCode: '21CS53', subjectName: 'Database Management Systems', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Tuesday', periodNumber: 2, startTime: '10:00', endTime: '11:00', roomNumber: 'CS-302' },
+  { id: 'tt-9', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-1', subjectCode: '21CS51', subjectName: 'Management & Entrepreneurship', teacherId: 't-4', teacherName: 'Prof. Mohan K.', dayOfWeek: 'Tuesday', periodNumber: 3, startTime: '11:15', endTime: '12:15', roomNumber: 'CS-302' },
+  { id: 'tt-10', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-4', subjectCode: '21CS54', subjectName: 'Theory of Computation', teacherId: 't-3', teacherName: 'Prof. Prakash Rao', dayOfWeek: 'Tuesday', periodNumber: 4, startTime: '12:15', endTime: '13:15', roomNumber: 'CS-302' },
+
+  // Wednesday
+  { id: 'tt-11', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-3', subjectCode: '21CS53', subjectName: 'Database Management Systems', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Wednesday', periodNumber: 1, startTime: '09:00', endTime: '10:00', roomNumber: 'CS-302' },
+  { id: 'tt-12', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-4', subjectCode: '21CS54', subjectName: 'Theory of Computation', teacherId: 't-3', teacherName: 'Prof. Prakash Rao', dayOfWeek: 'Wednesday', periodNumber: 2, startTime: '10:00', endTime: '11:00', roomNumber: 'CS-302' },
+  { id: 'tt-13', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-2', subjectCode: '21CS52', subjectName: 'Computer Networks', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Wednesday', periodNumber: 3, startTime: '11:15', endTime: '12:15', roomNumber: 'CS-302' },
+  { id: 'tt-14', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-6', subjectCode: '21CSL58', subjectName: 'DBMS Laboratory with Mini Project', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Wednesday', periodNumber: 5, startTime: '14:00', endTime: '15:00', roomNumber: 'Lab-3' },
+  { id: 'tt-15', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-6', subjectCode: '21CSL58', subjectName: 'DBMS Laboratory with Mini Project', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Wednesday', periodNumber: 6, startTime: '15:00', endTime: '16:00', roomNumber: 'Lab-3' },
+
+  // Thursday
+  { id: 'tt-16', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-4', subjectCode: '21CS54', subjectName: 'Theory of Computation', teacherId: 't-3', teacherName: 'Prof. Prakash Rao', dayOfWeek: 'Thursday', periodNumber: 1, startTime: '09:00', endTime: '10:00', roomNumber: 'CS-302' },
+  { id: 'tt-17', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-2', subjectCode: '21CS52', subjectName: 'Computer Networks', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Thursday', periodNumber: 2, startTime: '10:00', endTime: '11:00', roomNumber: 'CS-302' },
+  { id: 'tt-18', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-3', subjectCode: '21CS53', subjectName: 'Database Management Systems', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Thursday', periodNumber: 3, startTime: '11:15', endTime: '12:15', roomNumber: 'CS-302' },
+  { id: 'tt-19', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-1', subjectCode: '21CS51', subjectName: 'Management & Entrepreneurship', teacherId: 't-4', teacherName: 'Prof. Mohan K.', dayOfWeek: 'Thursday', periodNumber: 4, startTime: '12:15', endTime: '13:15', roomNumber: 'CS-302' },
+
+  // Friday
+  { id: 'tt-20', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-1', subjectCode: '21CS51', subjectName: 'Management & Entrepreneurship', teacherId: 't-4', teacherName: 'Prof. Mohan K.', dayOfWeek: 'Friday', periodNumber: 1, startTime: '09:00', endTime: '10:00', roomNumber: 'CS-302' },
+  { id: 'tt-21', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-2', subjectCode: '21CS52', subjectName: 'Computer Networks', teacherId: 't-1', teacherName: 'Prof. Ananya Sharma', dayOfWeek: 'Friday', periodNumber: 2, startTime: '10:00', endTime: '11:00', roomNumber: 'CS-302' },
+  { id: 'tt-22', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-3', subjectCode: '21CS53', subjectName: 'Database Management Systems', teacherId: 'ct-1', teacherName: 'Dr. K. Srinivas', dayOfWeek: 'Friday', periodNumber: 3, startTime: '11:15', endTime: '12:15', roomNumber: 'CS-302' },
+  { id: 'tt-23', classroomId: 'cls-1', classroomName: '5th Sem CSE - Section A', subjectId: 'sub-4', subjectCode: '21CS54', subjectName: 'Theory of Computation', teacherId: 't-3', teacherName: 'Prof. Prakash Rao', dayOfWeek: 'Friday', periodNumber: 4, startTime: '12:15', endTime: '13:15', roomNumber: 'CS-302' }
 ];
 

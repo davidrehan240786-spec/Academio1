@@ -12,6 +12,12 @@
   --color-muted: #F1F5F9;
   --color-muted-foreground: #64748B;
   --color-border: #E2E8F0;
+  --color-input: #CBD5E1;
+  --color-ring: #2563EB;
+  --color-popover: #FFFFFF;
+  --color-popover-foreground: #0F172A;
+  --color-accent: #F1F5F9;
+  --color-accent-foreground: #0F172A;
   
   --shadow-soft: 0 1px 3px 0 rgba(15, 23, 42, 0.05);
   --shadow-hover: 0 4px 12px 0 rgba(15, 23, 42, 0.07);
@@ -35,6 +41,7 @@
 }
 
 :root {
+  color-scheme: light;
   --success: oklch(0.65 0.16 145);
   --success-foreground: oklch(0.98 0 0);
   --warning: oklch(0.72 0.14 85);
@@ -42,6 +49,20 @@
 }
 
 .dark {
+  color-scheme: dark;
+  --color-background: #0B1120;
+  --color-foreground: #F8FAFC;
+  --color-primary: #F8FAFC;
+  --color-primary-foreground: #0F172A;
+  --color-muted: #1E293B;
+  --color-muted-foreground: #94A3B8;
+  --color-border: #334155;
+  --color-input: #334155;
+  --color-ring: #60A5FA;
+  --color-popover: #0F172A;
+  --color-popover-foreground: #F8FAFC;
+  --color-accent: #1E293B;
+  --color-accent-foreground: #F8FAFC;
   --success: oklch(0.65 0.18 150);
   --success-foreground: oklch(0.98 0 0);
   --warning: oklch(0.80 0.15 90);
@@ -65,6 +86,37 @@
     -webkit-tap-highlight-color: transparent;
   }
   
+  /* Ensure all native inputs, selects, options, and textareas maintain readable contrast */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    color: var(--color-foreground);
+    background-color: var(--color-popover);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-muted-foreground);
+    opacity: 1;
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--color-popover);
+    color: var(--color-popover-foreground);
+  }
+
+  select option:disabled {
+    color: var(--color-muted-foreground);
+  }
+
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+
   /* Tabular numbers for all numbers and scores in tables and stats */
   .tabular-nums {
     font-variant-numeric: tabular-nums;

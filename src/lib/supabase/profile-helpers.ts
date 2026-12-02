@@ -8,10 +8,10 @@ export const PROFILE_SELECT_FIELDS_CORE =
   'id, display_name, avatar_url, role, department, usn, phone, college, semester, section, created_at, updated_at';
 
 /**
- * Full profile fields including `status` (Migration 009+).
+ * Full profile fields including `status` (Migration 009+) and `must_change_password` (Migration 019+).
  */
 export const PROFILE_SELECT_FIELDS_FULL =
-  'id, display_name, avatar_url, role, department, usn, phone, college, semester, section, status, created_at, updated_at';
+  'id, display_name, avatar_url, role, department, usn, phone, college, semester, section, status, must_change_password, created_at, updated_at';
 
 /**
  * Safe static fallback for general queries.
@@ -103,6 +103,7 @@ export function normalizeProfileRow(raw: any): ProfileRow {
   return {
     ...raw,
     status: raw.status || 'active',
+    must_change_password: Boolean(raw.must_change_password),
   } as ProfileRow;
 }
 

@@ -22,12 +22,16 @@ import {
   MessageSquare,
   Check,
   RotateCcw,
-  Megaphone
+  Megaphone,
+  Calendar,
+  FileText,
+  Mail
 } from 'lucide-react';
 import { AnnouncementsView } from '../../announcements/AnnouncementsView';
 import { useApp } from '../../../context/AppContext';
 import { studentRahulAttendance, studentRahulIAMarks } from '../../../data/mockData';
 import { CorrectionRequest } from '../../../types/academic';
+import { printStudentReportCardPDF } from '../../../lib/vtu-exporter';
 import {
   requestClassroomJoin,
   isSupabaseConfigured,
@@ -38,9 +42,11 @@ import {
   updateMyProfile,
   submitCorrectionRequest,
   listStudentCorrectionRequests,
-  listClassroomSubjectsForStudent
+  listClassroomSubjectsForStudent,
+  getClassroom
 } from '../../../lib/supabase';
 import { dbCorrectionRequestToFrontend } from '../../../lib/mappers';
+import { UserAvatar } from '../../ui/UserAvatar';
 
 interface StudentViewsProps {
   onLogout?: () => void;
@@ -64,7 +70,11 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     currentUser,
     classes,
     subjects,
-    refreshCurrentUserProfile
+    students,
+    allSubjectAllocations,
+    refreshCurrentUserProfile,
+    timetables,
+    updateStudentGuardian,
   } = useApp();
 
   const isLive = isSupabaseConfigured && Boolean(currentUser?.id);
@@ -79,6 +89,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     semester: string;
     section: string;
     academicYear: string;
+    classTeacherName?: string;
   } | null>(null);
 
   const [livePendingRequest, setLivePendingRequest] = useState<{
@@ -120,16 +131,16 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
   const [liveTotalLectures, setLiveTotalLectures] = useState<number>(0);
   const [liveAvgIA, setLiveAvgIA] = useState<number>(0);
 
-  // Student Persona (Demo Mode): Rahul Sharma (1RV22CS084, 5th Sem CSE-A, RVCE)
+  // Student Persona (Demo Mode): Rahul Sharma (2JH22CS084, 5th Sem CSE-A, JCET)
   const [studentProfile, setStudentProfile] = useState({
     name: 'Rahul Sharma',
-    usn: '1RV22CS084',
-    college: 'RV College of Engineering (RVCE)',
+    usn: '2JH22CS084',
+    college: 'Jain College of Engineering and Technology, Hubli (JCET)',
     branch: 'Computer Science & Engineering',
     semester: 5,
     section: 'A',
     classroom: 'CR-304 (Alan Turing Block)',
-    email: 'rahul.cs22@rvce.edu.in',
+    email: 'rahul.cs22@jcet.edu.in',
     phone: '+91 98450 12345',
     bloodGroup: 'O+ve',
     dob: '14 August 2004',
@@ -140,7 +151,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     cgpa: '8.43',
     mentorName: 'Dr. K. Srinivas',
     mentorDesignation: 'Assoc. Professor, Dept. of CSE',
-    mentorEmail: 'srinivas.k@rvce.edu.in',
+    mentorEmail: 'srinivas.k@jcet.edu.in',
     academicYear: '2025-2026'
   });
 
@@ -151,6 +162,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
   subjectsRef.current = subjects;
   const isFetchingRecordsRef = useRef(false);
   const hasQueuedFetchRef = useRef(false);
+  const loadStudentLiveRecordsRef = useRef<(() => Promise<void>) | null>(null);
 
   // Load student records from Supabase in Live mode
   const loadStudentLiveRecords = useCallback(async () => {
@@ -171,6 +183,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
       const { data: enrollments, error: enrollErr } = await listMyEnrollments(currentUser.id);
       if (enrollErr) {
         console.warn('[Academio] Enrollments fetch warning:', enrollErr);
+        setLiveError(enrollErr);
       }
 
       let activeEnrollment: {
@@ -179,18 +192,32 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
         semester: string;
         section: string;
         academicYear: string;
+        classTeacherName?: string;
       } | null = null;
 
       if (enrollments && enrollments.length > 0) {
         const enr = enrollments[0];
         const matchedClass = currentClasses.find((c) => c.id === enr.classroom_id);
-        activeEnrollment = {
-          classroomId: enr.classroom_id,
-          classroomName: matchedClass?.name || 'Class Section',
-          semester: matchedClass ? String(matchedClass.semester) : '',
-          section: matchedClass?.section || '',
-          academicYear: matchedClass?.academicYear || '2025-2026',
-        };
+        if (matchedClass) {
+          activeEnrollment = {
+            classroomId: enr.classroom_id,
+            classroomName: matchedClass.name,
+            semester: String(matchedClass.semester || ''),
+            section: matchedClass.section || '',
+            academicYear: matchedClass.academicYear || '2025-2026',
+            classTeacherName: matchedClass.classTeacherName,
+          };
+        } else {
+          // Direct RLS-protected classroom fallback if AppContext classes haven't finished loading
+          const { data: directClass } = await getClassroom(enr.classroom_id);
+          activeEnrollment = {
+            classroomId: enr.classroom_id,
+            classroomName: directClass?.name || 'Class Section',
+            semester: directClass?.semester ? String(directClass.semester) : '',
+            section: directClass?.section || '',
+            academicYear: directClass?.academic_year || '2025-2026',
+          };
+        }
       }
       setLiveEnrollment(activeEnrollment);
 
@@ -352,17 +379,25 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
       isFetchingRecordsRef.current = false;
       if (hasQueuedFetchRef.current) {
         hasQueuedFetchRef.current = false;
-        loadStudentLiveRecords();
+        loadStudentLiveRecordsRef.current?.();
       }
     }
   }, [isLive, currentUser?.id, classes, subjects]);
+
+  loadStudentLiveRecordsRef.current = loadStudentLiveRecords;
 
   // Trigger live loading on mount and when dependencies change
   useEffect(() => {
     if (isLive) {
       loadStudentLiveRecords();
+    } else {
+      const demoClassId = students[0]?.classId || 'cls-1';
+      const demoSubs = allSubjectAllocations
+        .filter((a) => a.classroomId === demoClassId && a.status === 'accepted')
+        .map((a) => ({ id: a.subjectId, code: a.subjectCode, name: a.subjectName }));
+      setClassroomAssignedSubjects(demoSubs);
     }
-  }, [isLive, loadStudentLiveRecords]);
+  }, [isLive, loadStudentLiveRecords, allSubjectAllocations, students]);
 
   // Derived Effective Profile: Uses real Supabase profile in Live Mode, fallback in Demo Mode
   const effectiveProfile = isLive
@@ -371,10 +406,20 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
         usn: currentUser?.profile?.usn || (currentUser?.profile?.display_name?.match(/\((.*?)\)/)?.[1] || ''),
         college: currentUser?.profile?.college || 'Affiliation Pending',
         branch: currentUser?.profile?.department || 'Department Unassigned',
-        semester: currentUser?.profile?.semester ?? (liveEnrollment?.semester ? Number(liveEnrollment.semester) : 0),
-        section: currentUser?.profile?.section || (liveEnrollment?.section || 'Unassigned'),
+        semester:
+          currentUser?.profile?.semester && currentUser.profile.semester > 0
+            ? currentUser.profile.semester
+            : liveEnrollment?.semester
+            ? Number(liveEnrollment.semester)
+            : 0,
+        section:
+          currentUser?.profile?.section && currentUser.profile.section !== 'Unassigned'
+            ? currentUser.profile.section
+            : liveEnrollment?.section || 'Unassigned',
         classroom: liveEnrollment
-          ? `${liveEnrollment.classroomName} (Sem ${liveEnrollment.semester}-${liveEnrollment.section})`
+          ? liveEnrollment.semester || liveEnrollment.section
+            ? `${liveEnrollment.classroomName} (Sem ${liveEnrollment.semester || '—'}-${liveEnrollment.section || '—'})`
+            : liveEnrollment.classroomName
           : livePendingRequest
           ? `Pending Approval (${livePendingRequest.classroomName})`
           : 'Not Enrolled · Section Unassigned',
@@ -387,7 +432,10 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
         totalClasses: liveTotalLectures,
         avgIA: liveAvgIA,
         cgpa: '—',
-        mentorName: 'Not Assigned',
+        mentorName:
+          liveEnrollment?.classTeacherName && liveEnrollment.classTeacherName !== 'Unassigned'
+            ? liveEnrollment.classTeacherName
+            : 'Not Assigned',
         mentorDesignation: 'Contact Department Office',
         mentorEmail: '',
         academicYear: liveEnrollment?.academicYear || '2025-2026',
@@ -424,9 +472,10 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
           status: 'open' as const,
           date: new Date().toISOString().split('T')[0],
         }))
-    : alerts.filter((a) => a.studentUsn === '1RV22CS084');
+    : alerts.filter((a) => a.studentUsn === '2JH22CS084');
 
-  const [academicsTab, setAcademicsTab] = useState<'attendance' | 'ia-marks' | 'assignments' | 'corrections'>('attendance');
+  const [academicsTab, setAcademicsTab] = useState<'attendance' | 'ia-marks' | 'assignments' | 'corrections' | 'timetable'>('attendance');
+  const [studentTimetableDayFilter, setStudentTimetableDayFilter] = useState<'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday' | 'Saturday'>('Monday');
   const [correctionsStatusFilter, setCorrectionsStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   
   // Correction Requests State
@@ -470,7 +519,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     if (isLive) {
       return liveCorrectionRequests;
     }
-    return correctionRequests.filter(r => r.studentUsn === '1RV22CS084' || r.studentName === 'Rahul Sharma');
+    return correctionRequests.filter(r => r.studentUsn === '2JH22CS084' || r.studentName === 'Rahul Sharma');
   }, [isLive, liveCorrectionRequests, correctionRequests]);
 
   // Assignment Submission State
@@ -492,6 +541,11 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     name: '',
     usn: '',
     phone: '',
+    guardianName: '',
+    guardianPhone: '',
+    guardianEmail: '',
+    guardianRelation: 'Parent',
+    preferredContactMethod: 'in_app' as 'in_app' | 'email' | 'sms' | 'whatsapp',
   });
 
   const openEditProfileModal = () => {
@@ -500,6 +554,11 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
       name: effectiveProfile.name,
       usn: currentUser?.profile?.usn || (currentUser?.profile?.display_name?.match(/\((.*?)\)/)?.[1] || ''),
       phone: currentUser?.profile?.phone === '—' ? '' : (currentUser?.profile?.phone || ''),
+      guardianName: (currentUser?.profile as any)?.guardian_name || (effectiveProfile as any).guardianName || '',
+      guardianPhone: (currentUser?.profile as any)?.guardian_phone || (effectiveProfile as any).guardianPhone || '',
+      guardianEmail: (currentUser?.profile as any)?.guardian_email || (effectiveProfile as any).guardianEmail || '',
+      guardianRelation: (currentUser?.profile as any)?.guardian_relation || (effectiveProfile as any).guardianRelation || 'Parent',
+      preferredContactMethod: (currentUser?.profile as any)?.preferred_contact_method || (effectiveProfile as any).preferredContactMethod || 'in_app',
     });
     setIsEditProfileOpen(true);
   };
@@ -680,7 +739,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
 
     // USN Validation: 3 to 25 alphanumeric characters
     if (trimmedUsn && !/^[0-9A-Z]{3,25}$/.test(trimmedUsn)) {
-      setProfileSaveError('Invalid USN format. Please enter a valid University Seat Number (e.g. 1RV22CS084).');
+      setProfileSaveError('Invalid USN format. Please enter a valid University Seat Number (e.g. 2JH22CS084).');
       return;
     }
 
@@ -723,10 +782,20 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
           return;
         }
 
+        if (currentUser?.id) {
+          await updateStudentGuardian(currentUser.id, {
+            guardianName: profileEditForm.guardianName,
+            guardianPhone: profileEditForm.guardianPhone,
+            guardianEmail: profileEditForm.guardianEmail,
+            guardianRelation: profileEditForm.guardianRelation,
+            preferredContactMethod: profileEditForm.preferredContactMethod,
+          });
+        }
+
         await refreshCurrentUserProfile();
         await loadStudentLiveRecords();
-        showToast('Profile information successfully saved to Supabase', 'success');
-        logActivity('Profile Updated', trimmedName, 'Student', 'Updated student contact details in Supabase');
+        showToast('Profile and guardian preferences successfully saved', 'success');
+        logActivity('Profile Updated', trimmedName, 'Student', 'Updated student contact and emergency guardian details');
       } else {
         // Offline Demo Mode
         setStudentProfile(prev => ({
@@ -1144,15 +1213,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
         {/* Profile Header */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-lg shrink-0 shadow-xs">
-              {effectiveProfile.name
-                .split(' ')
-                .filter(Boolean)
-                .map((n) => n[0])
-                .join('')
-                .slice(0, 2)
-                .toUpperCase() || 'ST'}
-            </div>
+            <UserAvatar name={effectiveProfile.name} size="xl" variant="dark" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
@@ -1243,12 +1304,14 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
             </div>
           </div>
           {effectiveProfile.mentorEmail ? (
-            <button
-              onClick={() => showToast(`Drafting email to mentor: ${effectiveProfile.mentorEmail}`, 'info')}
-              className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-md text-xs font-semibold hover:bg-slate-50 transition-colors self-start sm:self-auto shadow-2xs"
+            <a
+              href={`mailto:${effectiveProfile.mentorEmail}?subject=Academio%20Academic%20Mentorship%20Query`}
+              onClick={() => showToast(`Opening mail client for mentor: ${effectiveProfile.mentorEmail}`, 'info')}
+              className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-md text-xs font-semibold hover:bg-slate-50 transition-colors self-start sm:self-auto shadow-2xs inline-flex items-center gap-1.5 cursor-pointer"
+              title={`Compose email to mentor (${effectiveProfile.mentorEmail})`}
             >
-              Message Mentor
-            </button>
+              <Mail size={13} /> Message Mentor
+            </a>
           ) : (
             <span className="text-[11px] text-slate-400 font-medium">Faculty allocation in progress</span>
           )}
@@ -1435,7 +1498,7 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                     value={profileEditForm.usn}
                     onChange={e => setProfileEditForm({ ...profileEditForm, usn: e.target.value.toUpperCase() })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold uppercase focus:outline-none focus:ring-1 focus:ring-blue-600 focus:bg-white disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
-                    placeholder="e.g. 1RV22CS084"
+                    placeholder="e.g. 2JH22CS084"
                   />
                   <p className="text-[10px] text-slate-400 mt-1">
                     {currentUser?.profile?.usn
@@ -1453,6 +1516,78 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-600 focus:bg-white"
                     placeholder="e.g. +91 9876543210"
                   />
+                </div>
+
+                {/* Guardian Details & Notification Preferences (Phase 6) */}
+                <div className="p-3.5 bg-blue-50/50 rounded-xl border border-blue-100 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[11px] text-blue-900 uppercase tracking-wider">
+                      Guardian & Emergency Contact
+                    </span>
+                    <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
+                      Communication Settings
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-slate-700 font-semibold text-[10.5px] mb-0.5">Guardian Name</label>
+                      <input
+                        type="text"
+                        value={profileEditForm.guardianName}
+                        onChange={e => setProfileEditForm({ ...profileEditForm, guardianName: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                        placeholder="e.g. Ramesh Sharma"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 font-semibold text-[10.5px] mb-0.5">Relationship</label>
+                      <input
+                        type="text"
+                        value={profileEditForm.guardianRelation}
+                        onChange={e => setProfileEditForm({ ...profileEditForm, guardianRelation: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                        placeholder="e.g. Father, Mother"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-slate-700 font-semibold text-[10.5px] mb-0.5">Guardian Phone</label>
+                      <input
+                        type="tel"
+                        value={profileEditForm.guardianPhone}
+                        onChange={e => setProfileEditForm({ ...profileEditForm, guardianPhone: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+                        placeholder="+91 98765 00000"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-700 font-semibold text-[10.5px] mb-0.5">Guardian Email</label>
+                      <input
+                        type="email"
+                        value={profileEditForm.guardianEmail}
+                        onChange={e => setProfileEditForm({ ...profileEditForm, guardianEmail: e.target.value })}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                        placeholder="guardian@example.com"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-700 font-semibold text-[10.5px] mb-1">Preferred Alert Channel</label>
+                    <select
+                      value={profileEditForm.preferredContactMethod}
+                      onChange={e => setProfileEditForm({ ...profileEditForm, preferredContactMethod: e.target.value as any })}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
+                    >
+                      <option value="in_app">In-App Notifications (Default)</option>
+                      <option value="email">Direct Email Summaries</option>
+                      <option value="sms">SMS Alerts</option>
+                      <option value="whatsapp">WhatsApp Notifications</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -1646,6 +1781,42 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
             <HelpCircle size={14} /> Raise New Dispute
           </button>
         )}
+        <button
+          onClick={() => {
+            const subjectsList = effectiveAttendance.map(a => {
+              const matchedIA = effectiveIAMarks.find(m => m.subjectCode === a.subjectCode);
+              return {
+                code: a.subjectCode,
+                name: a.subjectName,
+                attendancePercent: a.percentage,
+                classesAttended: a.attended,
+                classesHeld: a.total,
+                ia1Marks: matchedIA?.ia1,
+                ia2Marks: matchedIA?.ia2,
+                totalMarks: matchedIA?.totalMarks,
+                maxMarks: matchedIA?.maxTotal,
+              };
+            });
+            printStudentReportCardPDF({
+              studentName: effectiveProfile.name,
+              usn: effectiveProfile.usn,
+              collegeName: effectiveProfile.college,
+              department: effectiveProfile.branch,
+              semester: effectiveProfile.semester,
+              section: effectiveProfile.section,
+              academicYear: effectiveProfile.academicYear,
+              overallAttendance: effectiveProfile.overallAttendance,
+              totalAttended: effectiveProfile.attendedClasses,
+              totalHeld: effectiveProfile.totalClasses,
+              avgIA: Number(effectiveProfile.avgIA),
+              subjects: subjectsList,
+            });
+          }}
+          className="border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs active:scale-95 self-start sm:self-auto"
+          title="Print official VTU format term report card"
+        >
+          <FileText size={14} className="text-emerald-700" /> Print Report Card
+        </button>
       </div>
 
       {/* Sub-Tabs: Attendance, IA Marks, Assignments, Corrections */}
@@ -1706,6 +1877,17 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
               {effectiveStudentCorrectionRequests.filter(r => r.status === 'pending').length} Open
             </span>
           )}
+        </button>
+        <button
+          onClick={() => setAcademicsTab('timetable')}
+          className={`py-4 border-b-2 transition-all flex items-center gap-2 ${
+            academicsTab === 'timetable'
+              ? 'border-black text-black'
+              : 'border-transparent text-gray-500 hover:text-gray-800'
+          }`}
+        >
+          <Calendar size={16} />
+          <span>Weekly Timetable</span>
         </button>
       </div>
 
@@ -2285,6 +2467,113 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
               )}
             </>
           )}
+        </div>
+      )}
+
+      {/* TAB 5: WEEKLY TIMETABLE (Phase 6) */}
+      {academicsTab === 'timetable' && (
+        <div className="space-y-4">
+          <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-gray-100">
+              <div>
+                <h3 className="text-base font-black text-gray-900">
+                  Weekly Class Schedule — {effectiveProfile.classroom}
+                </h3>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Semester {effectiveProfile.semester} • Section {effectiveProfile.section} • Verified Academic Timetable
+                </p>
+              </div>
+              <span className="text-[10px] font-black tracking-wider uppercase px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 self-start sm:self-auto">
+                Official Roster Timetable
+              </span>
+            </div>
+
+            {/* Day Selector Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const).map((day) => {
+                const count = timetables.filter(
+                  (t) =>
+                    t.dayOfWeek === day &&
+                    (!isSupabaseConfigured ||
+                      (Boolean(liveEnrollment?.classroomId) && t.classroomId === liveEnrollment?.classroomId))
+                ).length;
+                return (
+                  <button
+                    key={day}
+                    onClick={() => setStudentTimetableDayFilter(day)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
+                      studentTimetableDayFilter === day
+                        ? 'bg-indigo-600 text-white shadow-2xs'
+                        : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                    }`}
+                  >
+                    {day} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Day Slots Grid */}
+            {(() => {
+              const daySlots = timetables
+                .filter(
+                  (t) =>
+                    t.dayOfWeek === studentTimetableDayFilter &&
+                    (!isSupabaseConfigured ||
+                      (Boolean(liveEnrollment?.classroomId) && t.classroomId === liveEnrollment?.classroomId))
+                )
+                .sort((a, b) => a.periodNumber - b.periodNumber);
+
+              if (daySlots.length === 0) {
+                return (
+                  <div className="text-center py-12 text-gray-400">
+                    <Clock size={32} className="mx-auto mb-2 text-gray-300" />
+                    <p className="font-bold text-gray-700 text-sm">No Scheduled Lectures on {studentTimetableDayFilter}</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      No classes scheduled by administration for this section on {studentTimetableDayFilter}.
+                    </p>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {daySlots.map((slot) => (
+                    <div
+                      key={slot.id}
+                      className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-3"
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 text-xs font-black flex items-center justify-center">
+                            {slot.periodNumber}
+                          </span>
+                          <div>
+                            <div className="text-xs font-black text-gray-900">{slot.subjectName}</div>
+                            <div className="text-[10px] font-mono font-bold text-indigo-600">{slot.subjectCode}</div>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600">
+                          {slot.startTime} – {slot.endTime}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] space-y-1 text-gray-600 bg-white p-2.5 rounded-xl border border-gray-100">
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-400 font-semibold">Faculty:</span>
+                          <span className="font-bold text-gray-800">{slot.teacherName}</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-400 font-semibold">Room:</span>
+                          <span className="font-bold text-gray-800">{slot.roomNumber || 'L-201'}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
     </div>
