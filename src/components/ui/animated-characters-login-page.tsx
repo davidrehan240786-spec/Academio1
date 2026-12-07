@@ -280,7 +280,7 @@ export function AnimatedLoginPage({
   }, [authCallbackError]);
 
   // Sign In state
-  const [email, setEmail] = useState(isSupabaseConfigured ? "" : "ananya.sharma@jcet.edu.in");
+  const [email, setEmail] = useState(isSupabaseConfigured ? "" : "teacher@academio.edu");
   const [password, setPassword] = useState(isSupabaseConfigured ? "" : "••••••••");
 
   // Register state
@@ -539,7 +539,7 @@ export function AnimatedLoginPage({
         phone: cleanPhone,
         semester: semNumber,
         section: cleanSection,
-        college: 'Jain College of Engineering and Technology, Hubli',
+        college: 'Institution',
       });
       if (!result.success) {
         setError(result.error || "Account creation failed.");
@@ -851,7 +851,7 @@ export function AnimatedLoginPage({
 
         <div className="relative z-20 flex items-center justify-between text-xs font-bold text-white/40 uppercase tracking-widest">
           <div className="flex items-center gap-6">
-            <span>VTU Academic System</span>
+            <span>Academic ERP System</span>
             <span>Integrated Portal</span>
           </div>
           <span>Academio v2.4</span>
@@ -1639,7 +1639,7 @@ export function AnimatedLoginPage({
           )}
 
           <div className="text-center text-[10px] font-bold text-gray-400 mt-5 uppercase tracking-wide">
-            VTU BE CSE 5th Semester • Academio — Your Academic Hub
+            Academio — Academic ERP
           </div>
         </div>
       </div>

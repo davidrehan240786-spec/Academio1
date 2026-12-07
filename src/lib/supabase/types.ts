@@ -100,10 +100,27 @@ export type JoinRequestRow = {
   responded_at: string | null;
 };
 
+export type AttendanceSessionRow = {
+  id: string;
+  classroom_id: string;
+  subject_id: string;
+  timetable_slot_id: string | null;
+  session_date: string;   // date – ISO-8601 "YYYY-MM-DD"
+  period_number: number;
+  start_time: string | null;
+  end_time: string | null;
+  topic: string | null;
+  recorded_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AttendanceRecordRow = {
   id: string;
   classroom_id: string;
   subject_id: string;
+  session_id?: string | null;
+  period_number?: number;
   date_attended: string;   // date – ISO-8601 "YYYY-MM-DD"
   student_id: string;
   present: boolean;
@@ -145,23 +162,6 @@ export type AuditLogRow = {
   performer_role: string;
   status: 'success' | 'warning' | 'info' | 'error';
   created_at: string;
-};
-
-export type CorrectionRequestRow = {
-  id: string;
-  classroom_id: string;
-  subject_id: string;
-  student_id: string;
-  request_type: 'attendance' | 'ia_marks' | 'assignment_marks';
-  item_reference: string | null;
-  original_value: string;
-  requested_value: string;
-  reason: string;
-  status: 'pending' | 'approved' | 'rejected';
-  created_at: string;
-  reviewed_by: string | null;
-  reviewed_at: string | null;
-  resolution_note: string | null;
 };
 
 export type AnnouncementRow = {
@@ -372,17 +372,6 @@ export type TimetableInsert = {
   updated_at?: string;
 };
 
-export type CorrectionRequestInsert = {
-  classroom_id: string;
-  subject_id: string;
-  student_id: string;
-  request_type: 'attendance' | 'ia_marks' | 'assignment_marks';
-  item_reference?: string | null;
-  original_value: string;
-  requested_value: string;
-  reason: string;
-};
-
 export {
   PROFILE_SELECT_FIELDS_CORE,
   PROFILE_SELECT_FIELDS_FULL,
@@ -519,6 +508,12 @@ export type ClassroomUpdate = Partial<Omit<ClassroomRow, 'id' | 'created_at' | '
 export type SubjectInsert = Omit<SubjectRow, 'id' | 'created_at' | 'updated_at'>;
 export type SubjectUpdate = Partial<Omit<SubjectRow, 'id' | 'created_at' | 'updated_at'>>;
 
+export type AttendanceSessionInsert = Omit<AttendanceSessionRow, 'id' | 'created_at' | 'updated_at'> & {
+  id?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
 export type AttendanceRecordInsert = Omit<AttendanceRecordRow, 'id' | 'recorded_at'> & {
   id?: string;
   recorded_at?: string;
@@ -552,11 +547,14 @@ export type AcademicConfigRow = {
   semester_type: 'Odd' | 'Even';
   alert_evaluation_frequency: 'Daily' | 'Weekly' | 'Realtime';
   auto_notify_mentors: boolean;
-  college_name?: string;
-  college_code?: string;
-  affiliation?: string;
-  contact_email?: string;
-  contact_phone?: string;
+  college_name?: string | null;
+  college_code?: string | null;
+  affiliation?: string | null;
+  program_label?: string | null;
+  logo_url?: string | null;
+  address?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
   departments?: string[];
   created_at: string;
   updated_at: string;
@@ -617,6 +615,12 @@ export interface Database {
         Update: Partial<Pick<JoinRequestRow, 'status' | 'responded_at'>>;
         Relationships: [];
       };
+      attendance_sessions: {
+        Row: AttendanceSessionRow;
+        Insert: AttendanceSessionInsert;
+        Update: Partial<AttendanceSessionInsert>;
+        Relationships: [];
+      };
       attendance_records: {
         Row: AttendanceRecordRow;
         Insert: AttendanceRecordInsert;
@@ -639,12 +643,6 @@ export interface Database {
         Row: AuditLogRow;
         Insert: AuditLogInsert;
         Update: never;
-        Relationships: [];
-      };
-      correction_requests: {
-        Row: CorrectionRequestRow;
-        Insert: CorrectionRequestInsert;
-        Update: Partial<Pick<CorrectionRequestRow, 'status' | 'reviewed_by' | 'reviewed_at' | 'resolution_note'>>;
         Relationships: [];
       };
       academic_config: {
@@ -916,6 +914,19 @@ export interface Database {
       admin_list_user_emails: {
         Args: Record<string, never>;
         Returns: { id: string; email: string }[];
+      };
+      upsert_attendance_session: {
+        Args: {
+          p_classroom_id: string;
+          p_subject_id: string;
+          p_session_date: string;
+          p_period_number?: number;
+          p_timetable_slot_id?: string | null;
+          p_start_time?: string | null;
+          p_end_time?: string | null;
+          p_topic?: string | null;
+        };
+        Returns: AttendanceSessionRow;
       };
     };
     Enums: Record<string, never>;

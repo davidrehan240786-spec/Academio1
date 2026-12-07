@@ -75,12 +75,12 @@
   }
   html {
     scroll-behavior: smooth;
-    overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
     position: relative;
     -webkit-tap-highlight-color: transparent;
@@ -138,5 +138,13 @@
   }
   .cal-button-secondary {
     @apply bg-white text-slate-800 border border-slate-200 px-4 py-2 rounded-lg text-xs font-semibold hover:bg-slate-50 transition-colors shadow-xs;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }

@@ -133,7 +133,7 @@ export function ChangePasswordCard() {
           <button
             type="submit"
             disabled={isUpdating}
-            className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
           >
             {isUpdating ? (
               <>

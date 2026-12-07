@@ -26,6 +26,7 @@ import {
   Info
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { getInstitutionBranding } from '../../lib/institution';
 import { UserAvatar } from '../ui/UserAvatar';
 import { UserRole } from '../../types/academic';
 import { isSupabaseConfigured } from '../../lib/supabase/client';
@@ -60,6 +61,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
     notificationsError,
     unreadNotificationsCount,
     fetchNotifications,
+    academicConfig,
     markNotificationRead,
     markAllNotificationsRead,
     auditLogs,
@@ -67,7 +69,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
     dismissToast,
     showToast,
     studentJoinRequests,
-    correctionRequests,
     currentUser,
     isSupabaseConfigured,
     isLoadingData,
@@ -105,19 +106,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
     colleges[0] ||
     null;
 
+  const branding = getInstitutionBranding(academicConfig, currentUser?.profile?.college);
   const activeCollegeCode =
-    activeCollege?.code ||
-    (currentUser?.profile?.college
-      ? (currentUser.profile.college.includes('Jain') || currentUser.profile.college.includes('JCET')
-          ? 'JCET'
-          : currentUser.profile.college
-              .split(' ')
-              .map((w: string) => w[0])
-              .filter(Boolean)
-              .join('')
-              .toUpperCase()
-              .slice(0, 6))
-      : 'JCET');
+    branding.shortCode ||
+    (!isSupabaseConfigured ? activeCollege?.code : '') ||
+    'ERP';
   const pendingRequestsCount = studentJoinRequests?.filter((r) => r.status === 'pending').length || 0;
 
   const visibleAlerts = (isSupabaseConfigured && currentRole === 'student')
@@ -173,7 +166,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Admin',
           badgeColor: 'bg-slate-100 text-slate-700 border-slate-300',
           userName: 'Prof. Rehan (Admin)',
-          sub: 'Platform Controller • All Colleges'
+          sub: `System Administrator • ${branding.shortCode || branding.institutionName}`
         };
       case 'class_teacher':
         return {
@@ -181,7 +174,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Class Teacher',
           badgeColor: 'bg-blue-50 text-blue-700 border-blue-200',
           userName: 'Dr. K. Srinivas',
-          sub: '5th Sem CSE-A Coordinator • JCET'
+          sub: `Class Coordinator • ${branding.shortCode || branding.institutionName}`
         };
       case 'teacher':
         return {
@@ -189,7 +182,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Teacher',
           badgeColor: 'bg-slate-100 text-slate-700 border-slate-200',
           userName: 'Prof. Ananya Sharma',
-          sub: 'Computer Networks & DBMS • JCET'
+          sub: `Subject Faculty • ${branding.shortCode || branding.institutionName}`
         };
       case 'student':
         return {
@@ -197,7 +190,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           badgeText: 'Student',
           badgeColor: 'bg-slate-100 text-slate-700 border-slate-200',
           userName: 'Rahul Sharma',
-          sub: 'USN: 2JH22CS084 • 5th Sem CSE-A'
+          sub: `Student • ${branding.shortCode || branding.institutionName}`
         };
     }
   };
@@ -209,30 +202,41 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
     : (currentUser ? `Account: ${currentUser.email || roleInfo.badgeText}` : roleInfo.sub);
 
   return (
-    <div className="h-screen w-full overflow-hidden bg-slate-50 flex text-slate-900 font-sans antialiased">
+    <div className="min-h-screen w-full max-w-full bg-slate-50 flex text-slate-900 font-sans antialiased">
       {/* 1. Left Sidebar (Role-Specific Desktop Sidebar & Mobile Drawer) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-60 h-screen bg-white border-r border-slate-200/90 flex flex-col transition-transform duration-150 ease-out md:static md:translate-x-0 md:w-60 md:h-screen shadow-xl md:shadow-none shrink-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-60 h-screen bg-white border-r border-slate-200/90 flex flex-col transition-transform duration-150 ease-out md:sticky md:top-0 md:translate-x-0 md:w-60 md:h-screen md:flex md:flex-col md:shrink-0 lg:sticky lg:top-0 lg:h-screen lg:flex lg:flex-col lg:shrink-0 shadow-xl md:shadow-none shrink-0 ${
           isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        {/* Sidebar Header: Academio Logo Only (Clickable, navigates directly to landing page /) + Mobile Close */}
+        {/* Sidebar Header: Academio Logo (Clickable, returns to role Dashboard) + Mobile Close */}
         <div className="p-3 border-b border-slate-200/80 bg-white flex items-center justify-between gap-2 h-13 shrink-0">
           <button
             type="button"
-            onClick={handleBack}
-            aria-label="Academio - Return to Landing Page"
+            onClick={() => {
+              setCurrentPage('dashboard');
+              setIsMobileSidebarOpen(false);
+            }}
+            aria-label="Academio - Return to Dashboard"
             className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer p-1 rounded-lg hover:bg-slate-50 transition-colors"
           >
-            <div className="w-8 h-8 rounded-lg bg-blue-600 group-hover:bg-blue-700 text-white flex items-center justify-center font-bold shadow-xs shrink-0 transition-colors">
-              <GraduationCap size={18} />
-            </div>
+            {branding.logoUrl ? (
+              <img
+                src={branding.logoUrl}
+                alt={branding.institutionName}
+                className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-blue-600 group-hover:bg-blue-700 text-white flex items-center justify-center font-bold shadow-xs shrink-0 transition-colors">
+                <GraduationCap size={18} />
+              </div>
+            )}
             <div className="min-w-0">
-              <span className="text-sm font-bold tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors leading-none block">
-                Academio
+              <span className="text-sm font-bold tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors leading-none block truncate">
+                {branding.sidebarTitle}
               </span>
               <span className="text-[10px] text-slate-400 font-medium leading-tight block mt-0.5 truncate">
-                VTU Academic ERP
+                {branding.sidebarSubtitle}
               </span>
             </div>
           </button>
@@ -253,7 +257,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
             setCurrentPage('settings');
             setIsMobileSidebarOpen(false);
           }}
-          className="p-2.5 mx-2.5 mt-2.5 bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 rounded-lg text-left transition-colors cursor-pointer group"
+          className="p-2.5 mx-2.5 mt-2.5 shrink-0 bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 rounded-lg text-left transition-colors cursor-pointer group"
           title="Open Settings & Profile"
         >
           <div className="flex items-center justify-between mb-1">
@@ -269,7 +273,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
         </button>
 
         {/* Sidebar Navigation Links */}
-        <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-0.5 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto no-scrollbar px-2.5 py-2.5 space-y-0.5">
           <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             {currentRole.replace('_', ' ')} Navigation
           </div>
@@ -283,7 +287,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                 (item.id === 'user-management' && ['user-management', 'users'].includes(currentPage))
               )) ||
               (currentRole === 'teacher' && (
-                (item.id === 'academic-management' && ['academic-management', 'attendance', 'ia-marks', 'assignments', 'assignment-marks', 'correction-requests'].includes(currentPage))
+                (item.id === 'academic-management' && ['academic-management', 'attendance', 'ia-marks', 'assignments', 'assignment-marks'].includes(currentPage))
               )) ||
               (currentRole === 'class_teacher' && (
                 (item.id === 'student-management' && ['student-management', 'student-requests'].includes(currentPage)) ||
@@ -333,27 +337,34 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
         </div>
 
         {/* Sidebar Footer */}
-        <div className="p-2.5 border-t border-slate-100 bg-slate-50/70">
+        <div className="mt-auto shrink-0 p-2.5 border-t border-slate-100 bg-slate-50/70">
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-            <span className="font-medium truncate">VTU BE CSE • 5th Sem</span>
+            <span className="font-medium truncate">{branding.academicTermLabel}</span>
             <div className="flex items-center gap-2 shrink-0">
               <button
-                onClick={() => showToast('Session logs synced for demonstration', 'info')}
-                className="text-blue-600 font-semibold hover:underline"
+                type="button"
+                onClick={async () => {
+                  if (isSupabaseConfigured) {
+                    await refreshData();
+                    showToast('Workspace synced with cloud', 'success');
+                  } else {
+                    showToast('Local workspace refreshed', 'info');
+                  }
+                }}
+                disabled={isLoadingData}
+                className="text-blue-600 font-semibold hover:underline disabled:opacity-50 cursor-pointer"
               >
-                Sync
+                {isLoadingData ? 'Syncing...' : 'Sync'}
               </button>
-              {currentRole === 'class_teacher' && (
-                <button
-                  type="button"
-                  onClick={() => setIsLogoutConfirmOpen(true)}
-                  title="Log Out"
-                  aria-label="Log Out"
-                  className="p-1 rounded-md text-rose-600 hover:bg-rose-50 transition-colors"
-                >
-                  <LogOut size={13} />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsLogoutConfirmOpen(true)}
+                title="Log Out"
+                aria-label="Log Out"
+                className="p-1 rounded-md text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+              >
+                <LogOut size={13} />
+              </button>
             </div>
           </div>
         </div>
@@ -368,7 +379,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
       )}
 
       {/* 2. Main Workspace Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 max-w-full">
         {/* Streamlined Workspace Header (Breadcrumbs, Notifications & Settings Profile) */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-3.5 sm:px-6 h-13 shrink-0 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -398,8 +409,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
           {/* Header Right Actions: Notifications & Settings Profile */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {/* Supabase Cloud Connection Status Badge */}
-            <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white shadow-2xs text-[11px] font-semibold">
-              <span className={`w-2 h-2 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
+            <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white shadow-2xs text-xs font-medium">
+              <span className={`w-2 h-2 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-400'}`} />
               <span className="text-slate-600">
                 {isSupabaseConfigured ? 'Supabase Live' : 'Demo State'}
               </span>
@@ -465,20 +476,20 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                     <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl mb-3">
                       <button
                         onClick={() => setNotificationTab('alerts')}
-                        className={`flex-1 py-1 rounded-lg text-xs font-bold transition-all text-center ${
+                        className={`flex-1 py-1 rounded-lg text-xs font-medium transition-colors text-center ${
                           notificationTab === 'alerts'
-                            ? 'bg-white text-black shadow-2xs'
-                            : 'text-gray-500 hover:text-black'
+                            ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                            : 'text-slate-500 hover:text-slate-900'
                         }`}
                       >
                         Alerts ({isSupabaseConfigured ? notifications.length : visibleAlerts.length})
                       </button>
                       <button
                         onClick={() => setNotificationTab('notices')}
-                        className={`flex-1 py-1 rounded-lg text-xs font-bold transition-all text-center ${
+                        className={`flex-1 py-1 rounded-lg text-xs font-medium transition-colors text-center ${
                           notificationTab === 'notices'
-                            ? 'bg-white text-black shadow-2xs'
-                            : 'text-gray-500 hover:text-black'
+                            ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                            : 'text-slate-500 hover:text-slate-900'
                         }`}
                       >
                         Notices ({announcements.length})
@@ -486,13 +497,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                       {currentRole === 'admin' && (
                         <button
                           onClick={() => setNotificationTab('audit')}
-                          className={`flex-1 py-1 rounded-lg text-xs font-bold transition-all text-center flex items-center justify-center gap-1 ${
+                          className={`flex-1 py-1 rounded-lg text-xs font-medium transition-colors text-center flex items-center justify-center gap-1 ${
                             notificationTab === 'audit'
-                              ? 'bg-white text-black shadow-2xs'
-                              : 'text-gray-500 hover:text-black'
+                              ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                              : 'text-slate-500 hover:text-slate-900'
                           }`}
                         >
-                          <History size={12} className={notificationTab === 'audit' ? 'text-purple-600' : ''} />
+                          <History size={12} className={notificationTab === 'audit' ? 'text-blue-600' : ''} />
                           Audit ({auditLogs.length})
                         </button>
                       )}
@@ -756,7 +767,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
         </header>
 
         {/* Main Page Workspace */}
-        <main className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 max-w-7xl mx-auto w-full min-w-0">
+        <main className="flex-1 overflow-x-hidden max-w-full p-3.5 sm:p-5 md:p-6 lg:p-7 max-w-7xl mx-auto w-full min-w-0">
           {children}
         </main>
       </div>
@@ -770,7 +781,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
             </div>
             <h3 className="text-base font-bold text-gray-900 mb-1">Confirm Logout</h3>
             <p className="text-xs text-gray-500 mb-5 leading-relaxed">
-              Are you sure you want to log out of your Class Teacher session? You will need your faculty credentials to sign back in.
+              Are you sure you want to log out of your Academio session? You will need your credentials to sign back in.
             </p>
             <div className="flex items-center justify-end gap-3 text-xs">
               <button

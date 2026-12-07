@@ -38,6 +38,7 @@ import { useApp } from '../../../context/AppContext';
 import { FilterToolbar } from '../../ui/FilterToolbar';
 import { UserAvatar } from '../../ui/UserAvatar';
 import { DepartmentSelectField } from '../../common/DepartmentSelectField';
+import { BulkStudentImportModal } from '../../common/BulkStudentImportModal';
 import {
   filterClassroomsByBranchAndSemester,
   getDepartmentFilterOptions,
@@ -62,7 +63,6 @@ export const AdminStudentManagement: React.FC = () => {
     addAuditLog,
     refreshData,
     isLoadingData,
-    bulkImportStudents,
     transferStudentClassroom,
     updateStudentGuardian,
   } = useApp();
@@ -90,10 +90,6 @@ export const AdminStudentManagement: React.FC = () => {
 
   // Bulk Import State
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
-  const [bulkImportText, setBulkImportText] = useState('');
-  const [bulkParsedRows, setBulkParsedRows] = useState<any[]>([]);
-  const [bulkImportErrors, setBulkImportErrors] = useState<string[]>([]);
-  const [isBulkImporting, setIsBulkImporting] = useState(false);
 
   // Add Student Form
   const [copiedTempPassword, setCopiedTempPassword] = useState(false);
@@ -318,7 +314,7 @@ export const AdminStudentManagement: React.FC = () => {
         email: trimmedEmail,
         phone: '',
         collegeId: selectedAddClass.collegeId || 'col-1',
-        collegeName: selectedAddClass.collegeName || 'Jain College of Engineering and Technology, Hubli',
+        collegeName: selectedAddClass.collegeName || 'Institution',
         classId: selectedAddClass.id,
         className: selectedAddClass.name,
         semester: Number(selectedAddClass.semester) || Number(addForm.semester) || 1,
@@ -375,7 +371,7 @@ export const AdminStudentManagement: React.FC = () => {
 
     setIsActionLoading(true);
     try {
-      await updateStudent({
+      const stuOk = await updateStudent({
         ...editingStudent,
         name: editForm.name,
         usn: editForm.usn.toUpperCase(),
@@ -396,9 +392,10 @@ export const AdminStudentManagement: React.FC = () => {
         preferredContactMethod: editForm.preferredContactMethod,
         guardianAlertThreshold: editForm.guardianAlertThreshold
       });
+      if (!stuOk) return;
 
       if (updateStudentGuardian) {
-        await updateStudentGuardian(editingStudent.id, {
+        const gRes = await updateStudentGuardian(editingStudent.id, {
           guardianName: editForm.guardianName,
           guardianPhone: editForm.guardianPhone,
           guardianEmail: editForm.guardianEmail,
@@ -406,6 +403,7 @@ export const AdminStudentManagement: React.FC = () => {
           preferredContactMethod: editForm.preferredContactMethod,
           guardianAlertThreshold: editForm.guardianAlertThreshold
         });
+        if (gRes && !gRes.success) return;
       }
 
       setEditingStudent(null);
@@ -413,68 +411,6 @@ export const AdminStudentManagement: React.FC = () => {
       showToast('Failed to update student profile', 'error');
     } finally {
       setIsActionLoading(false);
-    }
-  };
-
-  const handleParseBulkCSV = (text: string) => {
-    setBulkImportText(text);
-    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length === 0) {
-      setBulkParsedRows([]);
-      setBulkImportErrors([]);
-      return;
-    }
-
-    const rows: any[] = [];
-    const errors: string[] = [];
-    const startIndex = lines[0].toLowerCase().includes('usn') ? 1 : 0;
-
-    for (let i = startIndex; i < lines.length; i++) {
-      const parts = lines[i].split(',').map((p) => p.trim().replace(/^["']|["']$/g, ''));
-      if (parts.length < 2) continue;
-
-      const [usn, name, email, department, semester, section, phone, guardianName, guardianPhone] = parts;
-      const isValidUsn = Boolean(usn && usn.length >= 3);
-      const isValidName = Boolean(name && name.length >= 2);
-
-      if (!isValidUsn || !isValidName) {
-        errors.push(`Row ${i + 1}: Invalid USN or Name (${lines[i]})`);
-      }
-
-      rows.push({
-        usn: usn ? usn.toUpperCase() : '',
-        name: name || '',
-        email: email || '',
-        department: department || 'CSE',
-        semester: semester ? Number(semester) : 1,
-        section: section || 'A',
-        phone: phone || '',
-        guardianName: guardianName || '',
-        guardianPhone: guardianPhone || '',
-        isValid: Boolean(isValidUsn && isValidName),
-      });
-    }
-
-    setBulkParsedRows(rows);
-    setBulkImportErrors(errors);
-  };
-
-  const handleExecuteBulkImport = async () => {
-    const validRows = bulkParsedRows.filter((r) => r.isValid);
-    if (validRows.length === 0) {
-      showToast('No valid rows found to import', 'error');
-      return;
-    }
-    setIsBulkImporting(true);
-    try {
-      const res = await bulkImportStudents(validRows);
-      if (res.imported > 0) {
-        setIsBulkImportOpen(false);
-        setBulkImportText('');
-        setBulkParsedRows([]);
-      }
-    } finally {
-      setIsBulkImporting(false);
     }
   };
 
@@ -573,14 +509,16 @@ export const AdminStudentManagement: React.FC = () => {
                (u.email && statusConfirmStudent.email && u.email.toLowerCase() === statusConfirmStudent.email.toLowerCase()) ||
                u.id === statusConfirmStudent.id
       );
+      let ok = false;
       if (matchedUser) {
-        await toggleUserStatus(matchedUser.id, newStatus);
+        ok = await toggleUserStatus(matchedUser.id, newStatus);
       } else {
-        await updateStudent({
+        ok = await updateStudent({
           ...statusConfirmStudent,
           status: newStatus
         });
       }
+      if (!ok) return;
 
       showToast(
         `Student ${statusConfirmStudent.name} account is now ${newStatus.toUpperCase()}`,
@@ -599,8 +537,10 @@ export const AdminStudentManagement: React.FC = () => {
 
     setIsActionLoading(true);
     try {
-      await deleteStudent(removingStudent.id);
-      setRemovingStudent(null);
+      const ok = await deleteStudent(removingStudent.id);
+      if (ok) {
+        setRemovingStudent(null);
+      }
     } catch (err) {
       showToast('Failed to remove student', 'error');
     } finally {
@@ -609,22 +549,22 @@ export const AdminStudentManagement: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* 1. Header & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">Student Management</h2>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200">
+            <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">Student Management</h2>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
               Admin Console
             </span>
           </div>
-          <p className="text-xs text-gray-500 mt-0.5">
+          <p className="text-xs text-slate-500 mt-0.5">
             Directory of enrolled students across class sections and semesters.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {isSupabaseConfigured && (
             <button
               onClick={async () => {
@@ -639,30 +579,26 @@ export const AdminStudentManagement: React.FC = () => {
                 }
               }}
               disabled={isRefreshing || isLoadingData}
-              className="p-2.5 rounded-xl border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 font-bold text-xs flex items-center gap-1.5 shadow-xs disabled:opacity-50 transition-all"
+              className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium text-xs flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
               title="Refresh Students and Classroom Metrics"
             >
-              <RefreshCw size={14} className={isRefreshing || isLoadingData ? 'animate-spin text-black' : ''} />
+              <RefreshCw size={14} className={isRefreshing || isLoadingData ? 'animate-spin text-blue-600' : ''} />
               <span className="hidden sm:inline">Refresh</span>
             </button>
           )}
           <button
-            onClick={() => {
-              setBulkImportText('');
-              setBulkParsedRows([]);
-              setBulkImportErrors([]);
-              setIsBulkImportOpen(true);
-            }}
-            className="border border-gray-300 hover:bg-gray-50 text-gray-800 px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all"
+            type="button"
+            onClick={() => setIsBulkImportOpen(true)}
+            className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Upload size={14} />
-            <span>Bulk Import (CSV)</span>
+            <Upload size={14} className="text-slate-500" />
+            <span>Import Excel</span>
           </button>
           <button
             onClick={handleOpenAddModal}
-            className="bg-black hover:bg-gray-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition-all"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <UserPlus size={15} />
+            <UserPlus size={14} />
             <span>Add Student Account</span>
           </button>
         </div>
@@ -766,14 +702,14 @@ export const AdminStudentManagement: React.FC = () => {
       />
 
       {/* 4. Students Directory Table */}
-      <div className="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         {filteredStudents.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center mx-auto mb-3">
-              <GraduationCap size={24} />
+          <div className="p-10 text-center">
+            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+              <GraduationCap size={20} />
             </div>
-            <h4 className="text-sm font-bold text-gray-900">No students match your criteria</h4>
-            <p className="text-xs text-gray-500 mt-1 max-w-xs mx-auto">
+            <h4 className="text-sm font-semibold text-slate-900">No students match your criteria</h4>
+            <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
               Try adjusting your search query, semester, or class section filter.
             </p>
             <button
@@ -785,7 +721,7 @@ export const AdminStudentManagement: React.FC = () => {
                 setStatusFilter('all');
                 setAttendanceFilter('all');
               }}
-              className="mt-4 px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold transition-colors"
+              className="mt-4 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium transition-colors cursor-pointer"
             >
               Clear Filters
             </button>
@@ -913,7 +849,13 @@ export const AdminStudentManagement: React.FC = () => {
                             {student.name}
                           </p>
                           <div className="flex items-center gap-2 text-[11px] text-gray-500 truncate mt-0.5">
-                            <span>{displayEmail ? displayEmail : <span className="text-gray-400 italic">Email Not Available</span>}</span>
+                            {displayEmail ? (
+                              <a href={`mailto:${displayEmail}`} className="truncate hover:text-blue-600 hover:underline">
+                                {displayEmail}
+                              </a>
+                            ) : (
+                              <span className="text-gray-400 italic">Email Not Available</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -978,7 +920,7 @@ export const AdminStudentManagement: React.FC = () => {
                           onClick={() => handleOpenAssignClass(student)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
                             isUnassigned
-                              ? 'bg-black hover:bg-gray-800 text-white shadow-xs'
+                              ? 'bg-blue-600 hover:bg-blue-700 text-white transition-colors'
                               : 'bg-gray-100 hover:bg-blue-100 hover:text-blue-800 text-gray-700'
                           }`}
                           title="Assign Branch, Semester & Class Section"
@@ -1072,7 +1014,7 @@ export const AdminStudentManagement: React.FC = () => {
                 <input
                   type="email"
                   required
-                  placeholder="e.g. ramesh.cs22@jcet.edu.in"
+                  placeholder="e.g. student@institution.edu"
                   value={addForm.email}
                   onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
                   className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
@@ -1179,7 +1121,7 @@ export const AdminStudentManagement: React.FC = () => {
                         showToast('Could not access clipboard; please copy manually', 'warning');
                       }
                     }}
-                    className="px-3 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                   >
                     {copiedTempPassword ? <Check size={13} /> : <Copy size={13} />}
                     <span>{copiedTempPassword ? 'Copied' : 'Copy'}</span>
@@ -1212,7 +1154,7 @@ export const AdminStudentManagement: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isActionLoading || !selectedAddClass}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {isActionLoading ? 'Creating...' : 'Create Student Account'}
                 </button>
@@ -1311,7 +1253,7 @@ export const AdminStudentManagement: React.FC = () => {
                     />
                   </div>
                   <p className="text-[11px] text-gray-500">
-                    VTU minimum threshold is 75.0%. {viewingStudent.overallAttendance >= 75 ? 'Student is eligible for examinations.' : 'Student is in the attendance deficit zone.'}
+                    Minimum attendance threshold is 75.0%. {viewingStudent.overallAttendance >= 75 ? 'Student is eligible for examinations.' : 'Student is in the attendance deficit zone.'}
                   </p>
                 </div>
               ) : (
@@ -1401,11 +1343,23 @@ export const AdminStudentManagement: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-[10px] text-gray-500 block">Guardian Phone</span>
-                    <span className="font-mono text-gray-900 font-semibold">{viewingStudent.guardianPhone || 'Not Set'}</span>
+                    {viewingStudent.guardianPhone ? (
+                      <a href={`tel:${viewingStudent.guardianPhone.replace(/[^\d+]/g, '')}`} className="font-mono text-blue-700 hover:underline font-semibold">
+                        {viewingStudent.guardianPhone}
+                      </a>
+                    ) : (
+                      <span className="font-mono text-gray-500 font-semibold">Not Set</span>
+                    )}
                   </div>
                   <div>
                     <span className="text-[10px] text-gray-500 block">Guardian Email</span>
-                    <span className="text-gray-800">{viewingStudent.guardianEmail || 'Not Set'}</span>
+                    {viewingStudent.guardianEmail ? (
+                      <a href={`mailto:${viewingStudent.guardianEmail}`} className="text-blue-700 hover:underline break-all">
+                        {viewingStudent.guardianEmail}
+                      </a>
+                    ) : (
+                      <span className="text-gray-500">Not Set</span>
+                    )}
                   </div>
                   <div>
                     <span className="text-[10px] text-gray-500 block">Shortage Alert Threshold</span>
@@ -1431,7 +1385,7 @@ export const AdminStudentManagement: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setViewingStudent(null)}
-                  className="px-5 py-2 rounded-xl bg-black text-white font-bold text-xs"
+                  className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Close Profile
                 </button>
@@ -1610,7 +1564,7 @@ export const AdminStudentManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs"
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors cursor-pointer"
                 >
                   Save Changes
                 </button>
@@ -1724,7 +1678,7 @@ export const AdminStudentManagement: React.FC = () => {
                   type="button"
                   onClick={handleSaveAssignClass}
                   disabled={isActionLoading}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   {isActionLoading && <RefreshCw size={12} className="animate-spin" />}
                   Confirm Reassignment
@@ -1829,167 +1783,11 @@ export const AdminStudentManagement: React.FC = () => {
         </div>
       )}
 
-      {/* 5. Bulk Student Import Modal (CSV/Excel) */}
-      {isBulkImportOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-3xl p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
-                  <Upload size={16} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-gray-900">Bulk Import Students (CSV / Excel)</h3>
-                  <p className="text-[10px] text-gray-400">Quickly upload or paste multiple student enrollment records</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsBulkImportOpen(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-black hover:bg-gray-100"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="space-y-4 text-xs">
-              {/* Instructions and Format Guide */}
-              <div className="p-3 bg-purple-50/60 rounded-2xl border border-purple-100 text-purple-950 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold flex items-center gap-1.5">
-                    <FileText size={13} className="text-purple-700" /> Expected Column Order (Comma-separated):
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const template = `usn,name,email,department,semester,section,phone,guardian_name,guardian_phone\n2JH22CS101,Aarav Patel,aarav@college.edu.in,CSE,5,A,+91 98765 11111,Mahesh Patel,+91 98450 11111\n2JH22CS102,Diya Rao,diya@college.edu.in,CSE,5,A,+91 98765 22222,Kavitha Rao,+91 98450 22222`;
-                      handleParseBulkCSV(template);
-                    }}
-                    className="text-[10px] text-purple-700 font-bold hover:underline flex items-center gap-1"
-                  >
-                    <Download size={11} /> Load Sample Template
-                  </button>
-                </div>
-                <code className="block bg-white/80 p-2 rounded-xl text-[10.5px] font-mono text-purple-900 overflow-x-auto">
-                  usn, name, email, department, semester, section, phone, guardian_name, guardian_phone
-                </code>
-              </div>
-
-              {/* Paste or Upload Area */}
-              <div>
-                <label className="font-bold text-gray-700 block mb-1">
-                  Paste CSV Content or Drag File:
-                </label>
-                <textarea
-                  rows={6}
-                  value={bulkImportText}
-                  onChange={(e) => handleParseBulkCSV(e.target.value)}
-                  placeholder="2JH22CS101, Aarav Patel, aarav@college.edu.in, CSE, 5, A, +91 98765 11111, Mahesh Patel, +91 98450 11111&#10;2JH22CS102, Diya Rao, diya@college.edu.in, CSE, 5, A, +91 98765 22222, Kavitha Rao, +91 98450 22222"
-                  className="w-full p-3 font-mono text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:outline-none focus:bg-white resize-y"
-                />
-              </div>
-
-              {/* File upload input button */}
-              <div className="flex items-center gap-3">
-                <label className="cursor-pointer px-3 py-1.5 rounded-xl border border-gray-300 hover:bg-gray-50 text-gray-700 font-bold text-xs flex items-center gap-1.5">
-                  <Upload size={13} />
-                  <span>Choose .CSV File</span>
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const reader = new FileReader();
-                        reader.onload = (evt) => {
-                          const text = evt.target?.result as string;
-                          if (text) handleParseBulkCSV(text);
-                        };
-                        reader.readAsText(file);
-                      }
-                    }}
-                  />
-                </label>
-                {bulkParsedRows.length > 0 && (
-                  <span className="text-gray-500 font-medium">
-                    Parsed <strong className="text-gray-900">{bulkParsedRows.length}</strong> rows (
-                    <span className="text-emerald-700 font-bold">{bulkParsedRows.filter(r => r.isValid).length} valid</span>)
-                  </span>
-                )}
-              </div>
-
-              {/* Row Preview Table */}
-              {bulkParsedRows.length > 0 && (
-                <div className="border border-gray-200 rounded-2xl overflow-hidden max-h-48 overflow-y-auto">
-                  <table className="w-full text-left text-[11px]">
-                    <thead className="bg-gray-100 text-gray-600 font-bold sticky top-0">
-                      <tr>
-                        <th className="py-2 px-3">USN</th>
-                        <th className="py-2 px-3">Name</th>
-                        <th className="py-2 px-3">Dept & Sem</th>
-                        <th className="py-2 px-3">Guardian</th>
-                        <th className="py-2 px-3 text-right">Validation</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {bulkParsedRows.map((r, idx) => (
-                        <tr key={idx} className={r.isValid ? 'hover:bg-gray-50' : 'bg-rose-50/50'}>
-                          <td className="py-2 px-3 font-mono font-bold text-gray-900">{r.usn || '-'}</td>
-                          <td className="py-2 px-3">{r.name || '-'}</td>
-                          <td className="py-2 px-3">{r.department} • Sem {r.semester} ({r.section})</td>
-                          <td className="py-2 px-3">{r.guardianName ? `${r.guardianName} (${r.guardianPhone})` : 'None'}</td>
-                          <td className="py-2 px-3 text-right">
-                            {r.isValid ? (
-                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                                Ready
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
-                                Invalid
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {bulkImportErrors.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
-                  <span className="font-bold flex items-center gap-1"><AlertTriangle size={12} /> Warnings:</span>
-                  <ul className="list-disc pl-4 space-y-0.5">
-                    {bulkImportErrors.slice(0, 3).map((err, i) => (
-                      <li key={i}>{err}</li>
-                    ))}
-                    {bulkImportErrors.length > 3 && <li>...and {bulkImportErrors.length - 3} more</li>}
-                  </ul>
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsBulkImportOpen(false)}
-                  className="px-4 py-2 rounded-xl text-gray-600 font-bold hover:bg-gray-100 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExecuteBulkImport}
-                  disabled={isBulkImporting || bulkParsedRows.filter(r => r.isValid).length === 0}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
-                >
-                  {isBulkImporting && <RefreshCw size={13} className="animate-spin" />}
-                  <span>Import {bulkParsedRows.filter(r => r.isValid).length} Valid Students</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 5. Bulk Student Import Modal (Excel Only) */}
+      <BulkStudentImportModal
+        isOpen={isBulkImportOpen}
+        onClose={() => setIsBulkImportOpen(false)}
+      />
     </div>
   );
 };

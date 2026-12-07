@@ -301,28 +301,6 @@ export interface AcademicAlert {
   date: string;
 }
 
-export interface CorrectionRequest {
-  id: string;
-  studentId: string;
-  studentUsn: string;
-  studentName: string;
-  classId: string;
-  className: string;
-  subjectId?: string;
-  subjectCode: string;
-  subjectName: string;
-  type: 'attendance' | 'ia_marks' | 'assignment_marks';
-  itemReference?: string;
-  details: string;
-  requestedValue: string;
-  originalValue: string;
-  status: 'pending' | 'approved' | 'rejected';
-  date: string;
-  resolutionNote?: string;
-  reviewedBy?: string;
-  reviewedAt?: string;
-}
-
 export interface Announcement {
   id: string;
   collegeId: string | 'all';
@@ -402,6 +380,9 @@ export interface AcademicConfig {
   collegeName?: string;
   collegeCode?: string;
   affiliation?: string;
+  programLabel?: string;
+  logoUrl?: string;
+  address?: string;
   contactEmail?: string;
   contactPhone?: string;
   departments?: string[];
@@ -451,6 +432,7 @@ export interface StudentJoinRequest {
 
 export interface SubjectAssessmentConfig {
   id: string;
+  subjectId?: string;
   subjectCode: string;
   subjectName: string;
   classId: string;

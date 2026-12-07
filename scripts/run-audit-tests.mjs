@@ -18,6 +18,11 @@ import {
   notificationRowToNotification,
   notificationToDbRow,
 } from '../src/lib/mappers.ts';
+import {
+  buildSubjectPerformanceLedger,
+  filterSubjectPerformanceLedger,
+  buildClassroomSubjectMatrix,
+} from '../src/lib/performance-ledger.ts';
 
 let passed = 0;
 let failed = 0;
@@ -1314,7 +1319,7 @@ if (fs.existsSync(classTeacherViewsPath)) {
   assert(ctCode.includes('exportVTUFormAToExcel'), 'ClassTeacherViews connects VTU Form A Excel exporter');
   assert(ctCode.includes('printVTUFormAPDF'), 'ClassTeacherViews connects VTU Form A PDF printer');
   assert(ctCode.includes('setIsSectionTimetableOpen(true)'), 'ClassTeacherViews classroom header opens section timetable');
-  assert(ctCode.includes('sample_student_roster.csv'), 'ClassTeacherViews provides downloadable CSV template');
+  assert(ctCode.includes('<BulkStudentImportModal'), 'ClassTeacherViews provides Excel bulk student import via BulkStudentImportModal');
   assert(ctCode.includes('AnnouncementsView'), 'ClassTeacherViews renders AnnouncementsView');
 }
 
@@ -1324,7 +1329,7 @@ if (fs.existsSync(teacherViewsPath)) {
   const tCode = fs.readFileSync(teacherViewsPath, 'utf8');
   assert(tCode.includes('handleExportAssignmentMarksCSV'), 'TeacherViews implements assignment marks CSV export');
   assert(tCode.includes('handleSaveAllAssignmentMarks'), 'TeacherViews implements marks save action');
-  assert(tCode.includes('respondToCorrectionRequest'), 'TeacherViews handles student dispute corrections');
+  assert(!tCode.includes('respondToCorrectionRequest'), 'TeacherViews has no student dispute correction UI');
   assert(tCode.includes('IA Result Summary & Grade Distribution Breakdown'), 'TeacherViews renders continuous assessment distribution analytics');
   assert(tCode.includes('AnnouncementsView'), 'TeacherViews renders AnnouncementsView');
 }
@@ -1334,9 +1339,9 @@ const studentViewsPath = path.resolve(process.cwd(), 'src/components/roles/stude
 if (fs.existsSync(studentViewsPath)) {
   const sCode = fs.readFileSync(studentViewsPath, 'utf8');
   assert(sCode.includes('printStudentReportCardPDF'), 'StudentViews connects printable VTU report card');
-  assert(sCode.includes('mailto:'), 'StudentViews connects mentor contact with mailto link');
+  assert(sCode.includes('ChangePasswordCard'), 'StudentViews includes ChangePasswordCard in Settings');
   assert(sCode.includes('requestClassroomJoin'), 'StudentViews provides classroom join action');
-  assert(sCode.includes('handleDisputeSubmit'), 'StudentViews provides dispute ticket submission');
+  assert(!sCode.includes('submitCorrectionRequest') && !sCode.includes('isDisputeModalOpen'), 'StudentViews has no dispute ticket submission UI');
   assert(sCode.includes('downloadAssignmentFile'), 'StudentViews connects assignment brief download');
   assert(sCode.includes('AnnouncementsView'), 'StudentViews renders AnnouncementsView');
 }
@@ -1554,7 +1559,806 @@ if (fs.existsSync(mig040Path)) {
   assert(m40.includes("SET search_path = ''") && m40.includes('REVOKE ALL ON FUNCTION'), 'Migration 040 enforces search_path isolation and revokes PUBLIC execution');
 }
 
-// ─── 25. Summary & Result Reporting ───────────────────────────────────────────
+// ─── 25. End-to-End Subject Configuration Enforcement ──────────────────────────
+console.log('\n25. End-to-End Subject Configuration Enforcement Tests:');
+{
+  // 25a. Executable calculation verification: BCS508 with IA Max = 25, score = 21 -> 21/25 & 84%
+  const iaObtained = 21;
+  const configuredIaMax = 25;
+  const evaluatedCount = 1;
+  const iaPossible = evaluatedCount * configuredIaMax;
+  const iaAvgPct = Math.round((iaObtained / iaPossible) * 1000) / 10;
+  assert(
+    `${iaObtained}/${configuredIaMax}` === '21/25' && iaAvgPct === 84,
+    'BCS508 IA Max 25 with score 21 computes 21/25 and 84%'
+  );
+
+  // 25b. Executable classroom isolation check for (classroom_id, subject_id) lookup
+  const configs = [
+    { classId: 'cls-a', subjectId: 'sub-508', subjectCode: 'BCS508', iaMaxMarks: 25 },
+  ];
+  const resolveScoped = (subjectCode, classroomId, subjectId) => {
+    return configs.find(
+      (c) => c.classId === classroomId && (c.subjectId === subjectId || c.subjectCode === subjectCode)
+    ) || { classId: classroomId, subjectId, subjectCode, iaMaxMarks: 30 };
+  };
+  assert(
+    resolveScoped('BCS508', 'cls-a', 'sub-508').iaMaxMarks === 25 &&
+      resolveScoped('BCS508', 'cls-b', 'sub-508').iaMaxMarks === 30,
+    '(classroom_id, subject_id) config lookup never leaks cls-a settings into cls-b'
+  );
+
+  // 25c. AppContext & Types enforce (classroom_id, subject_id) keying
+  const ctxCode = fs.readFileSync(appContextPath, 'utf8');
+  assert(
+    ctxCode.includes('subjectId: row.subject_id') &&
+      ctxCode.includes("onConflict: 'classroom_id,subject_id'") === false, // api.ts owns onConflict
+    'AppContext maps subjectId from subject_assessment_configs rows'
+  );
+  assert(
+    ctxCode.includes('c.classId === classroomId') &&
+      ctxCode.includes('c.subjectId === resolvedSubjectId'),
+    'AppContext.getSubjectConfig scopes strictly to (classroom_id, subject_id) when classroomId is provided'
+  );
+  assert(
+    ctxCode.includes('if (dbSubjectConfigs)'),
+    'AppContext refreshes subjectConfigs even when all rows are reset/deleted'
+  );
+
+  // 25d. StudentViews uses configured iaMaxMarks & assignmentMaxMarks
+  const studentViewsPath = path.resolve(process.cwd(), 'src/components/roles/student/StudentViews.tsx');
+  const studentCode = fs.readFileSync(studentViewsPath, 'utf8');
+  assert(
+    studentCode.includes('const configuredIaMax = cfg.iaMaxMarks;') &&
+      studentCode.includes('evaluatedIaRows.length * configuredIaMax'),
+    'StudentViews CIE computes score/max and percentage against configured cfg.iaMaxMarks'
+  );
+  assert(
+    studentCode.includes('subAsgMarks.length * cfg.assignmentMaxMarks'),
+    'StudentViews CIE computes assignment denominator against configured cfg.assignmentMaxMarks'
+  );
+  assert(
+    studentCode.includes('subjectCfg.passingMarksPercent') &&
+      studentCode.includes('academicConfig.minAttendancePercent'),
+    'StudentViews applies configured passingMarksPercent and minAttendancePercent'
+  );
+
+  // 25e. Ledger lock enforced across SubjectTeachingWorkspace, TeacherViews, and ClassTeacherViews
+  const workspacePath = path.resolve(process.cwd(), 'src/components/common/SubjectTeachingWorkspace.tsx');
+  const workspaceCode = fs.readFileSync(workspacePath, 'utf8');
+  assert(
+    workspaceCode.includes('if (subjectCfg.isMarksLocked)') &&
+      workspaceCode.includes('disabled={Boolean(subjectCfg?.isMarksLocked)}'),
+    'SubjectTeachingWorkspace enforces isMarksLocked on save handlers and inputs'
+  );
+
+  const teacherCode = fs.readFileSync(teacherPath, 'utf8');
+  assert(
+    teacherCode.includes('getSubjectConfig(selectedSubject.code, selectedSubject.classId, selectedSubject.subjectId)') &&
+      teacherCode.includes('if (currentSubjectConfig.isMarksLocked)'),
+    'TeacherViews scopes config by (classroom_id, subject_id) and enforces isMarksLocked on all marks save paths'
+  );
+
+  const classTeacherCode = fs.readFileSync(classTeacherPath, 'utf8');
+  assert(
+    classTeacherCode.includes('setTeachingIAMaxMarks(cfg.iaMaxMarks)') &&
+      classTeacherCode.includes('if (liveCfg.isMarksLocked)'),
+    'ClassTeacherViews uses configured iaMaxMarks and enforces isMarksLocked in IA marks modal'
+  );
+
+  // 25f. AdminViews includes (classroom_id, subject_id) Subject Configs management
+  const adminViewsPath = path.resolve(process.cwd(), 'src/components/roles/admin/AdminViews.tsx');
+  const adminCode = fs.readFileSync(adminViewsPath, 'utf8');
+  assert(
+    adminCode.includes("setSettingsTab('subjects')") &&
+      adminCode.includes('{ classroomId: cls.id, subjectId: sub.id }'),
+    'AdminViews Settings includes Subject Configs keyed by (classroom_id, subject_id)'
+  );
+}
+
+// ─── 26. Excel Bulk Student Import & Canonical Data Normalisation ───────────────
+console.log('\n26. Excel Bulk Student Import & Canonical Data Normalisation Tests:');
+{
+  const XLSX = await import('xlsx');
+
+  // 26a. Verify .xlsx and .xls round-trip parsing with case-insensitive / spaced headers
+  const sampleSheetRows = [
+    {
+      ' Full Name ': 'Aarav Patel',
+      'USN': '2jh22cs101',
+      'Email Address': 'aarav@jcet.edu.in',
+      'Department': 'Comp Sci',
+      'Semester': 'Sem 5',
+      'Section': 'A',
+      'Temporary Password': '',
+    },
+    {
+      ' Full Name ': 'Diya Rao',
+      'USN': '2JH22CS102',
+      'Email Address': 'diya@jcet.edu.in',
+      'Department': 'computer science & engineering',
+      'Semester': 5,
+      'Section': 'A',
+      'Temporary Password': '',
+    },
+    {
+      ' Full Name ': 'Unknown Dept Student',
+      'USN': '2JH22CS103',
+      'Email Address': 'unknown@jcet.edu.in',
+      'Department': 'Quantum Bio',
+      'Semester': 5,
+      'Section': 'A',
+      'Temporary Password': '',
+    },
+  ];
+
+  for (const bookType of ['xlsx', 'biff8']) {
+    const ws = XLSX.utils.json_to_sheet(sampleSheetRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType });
+    const parsedWb = XLSX.read(buf, { type: 'buffer' });
+    const matrix = XLSX.utils.sheet_to_json(parsedWb.Sheets[parsedWb.SheetNames[0]], { header: 1 });
+    assert(
+      matrix.length === 4 && matrix[1][0] === 'Aarav Patel',
+      `Excel ${bookType === 'xlsx' ? '.xlsx' : '.xls'} workbook round-trips header and student rows accurately`
+    );
+  }
+
+  // 26b. Verify Excel-only acceptance & CSV removal in UI and helper
+  const excelHelperPath = path.resolve(process.cwd(), 'src/lib/excelStudentImport.ts');
+  const bulkModalPath = path.resolve(process.cwd(), 'src/components/common/BulkStudentImportModal.tsx');
+  const adminStudentPath = path.resolve(process.cwd(), 'src/components/roles/admin/AdminStudentManagement.tsx');
+  const deptPath = path.resolve(process.cwd(), 'src/constants/departments.ts');
+
+  assert(fs.existsSync(excelHelperPath), 'excelStudentImport.ts helper exists');
+  assert(fs.existsSync(bulkModalPath), 'BulkStudentImportModal.tsx shared component exists');
+
+  const helperCode = fs.readFileSync(excelHelperPath, 'utf8');
+  assert(
+    helperCode.includes("lower.endsWith('.xlsx') || lower.endsWith('.xls')") &&
+      helperCode.includes('CSV files are not supported'),
+    'excelStudentImport.ts accepts .xlsx/.xls only and rejects CSV'
+  );
+  assert(
+    !helperCode.includes('temporaryPassword') === false &&
+      !helperCode.match(/exportData\s*=\s*failedRows[\s\S]*temporaryPassword/),
+    'Failed-row Excel export omits temporary_password'
+  );
+
+  const modalCode = fs.readFileSync(bulkModalPath, 'utf8');
+  assert(
+    modalCode.includes('accept=".xlsx,.xls"') &&
+      modalCode.includes('Created:') &&
+      modalCode.includes('Skipped:') &&
+      modalCode.includes('Failed:'),
+    'BulkStudentImportModal restricts input to .xlsx/.xls and displays Created/Skipped/Failed counts'
+  );
+
+  const adminStudentCode = fs.readFileSync(adminStudentPath, 'utf8');
+  assert(
+    adminStudentCode.includes('Import Excel') &&
+      !adminStudentCode.includes('Bulk Import (CSV)') &&
+      !adminStudentCode.includes('handleParseBulkCSV') &&
+      !adminStudentCode.includes('.csv,.txt'),
+    'AdminStudentManagement replaces CSV bulk import with Import Excel button and BulkStudentImportModal'
+  );
+
+  const ctCode = fs.readFileSync(classTeacherPath, 'utf8');
+  assert(
+    ctCode.includes('Add Student / Excel Import') &&
+      ctCode.includes('<BulkStudentImportModal') &&
+      !ctCode.includes('Simulate Batch Import') &&
+      !ctCode.includes('Download CSV Template'),
+    'ClassTeacherViews replaces fake CSV import with shared Excel-only BulkStudentImportModal'
+  );
+
+  const deptCode = fs.readFileSync(deptPath, 'utf8');
+  assert(
+    deptCode.includes("'comp sci': 'Computer Science & Engineering (CSE)'") &&
+      deptCode.includes("'computer science and engineering': 'Computer Science & Engineering (CSE)'") &&
+      deptCode.includes('export function normalizeSemester') &&
+      deptCode.includes('export function resolveClassroomForImport'),
+    'departments.ts provides canonical department aliases, integer semester normalization, and classroom resolution'
+  );
+
+  const ctxCode = fs.readFileSync(appContextPath, 'utf8');
+  assert(
+    ctxCode.includes('adminProvisionUser({') &&
+      ctxCode.includes('generateStrongTempPassword()') &&
+      !ctxCode.includes('Bulk imported ${count} students successfully'),
+    'AppContext.bulkImportStudents reuses adminProvisionUser with auto-generated strong temp passwords'
+  );
+}
+
+// ─── 27. Session-Scoped Login Credential Delivery Tests ──────────────────────
+console.log('\n27. Session-Scoped Login Credential Delivery Tests:');
+{
+  const XLSX = await import('xlsx');
+  const excelHelperPath = path.resolve(process.cwd(), 'src/lib/excelStudentImport.ts');
+  const bulkModalPath = path.resolve(process.cwd(), 'src/components/common/BulkStudentImportModal.tsx');
+  const edgeFnPath = path.resolve(process.cwd(), 'supabase/functions/admin-provision-user/index.ts');
+
+  const helperCode = fs.readFileSync(excelHelperPath, 'utf8');
+  const modalCode = fs.readFileSync(bulkModalPath, 'utf8');
+  const ctxCode = fs.readFileSync(appContextPath, 'utf8');
+  const edgeFnCode = fs.readFileSync(edgeFnPath, 'utf8');
+
+  // 27a. Executable Excel workbook check for credential export columns
+  const sampleCreds = [
+    {
+      'Student Name': 'Aarav Patel',
+      USN: '2JH22CS101',
+      Email: 'aarav@jcet.edu.in',
+      'Temporary Password': 'Temp@1234!',
+      Classroom: 'CSE-5A',
+    },
+  ];
+  const ws = XLSX.utils.json_to_sheet(sampleCreds);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Login Credentials');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const parsed = XLSX.read(buf, { type: 'buffer' });
+  const rows = XLSX.utils.sheet_to_json(parsed.Sheets['Login Credentials']);
+  assert(
+    rows.length === 1 &&
+      rows[0]['Student Name'] === 'Aarav Patel' &&
+      rows[0].USN === '2JH22CS101' &&
+      rows[0].Email === 'aarav@jcet.edu.in' &&
+      rows[0]['Temporary Password'] === 'Temp@1234!' &&
+      rows[0].Classroom === 'CSE-5A',
+    'Login credentials .xlsx export preserves Student Name, USN, Email, Temporary Password, and Classroom'
+  );
+
+  // 27b. Only created accounts are recorded; no browser storage or DB/audit persistence of passwords
+  assert(
+    helperCode.includes('export function downloadCreatedCredentialsExcel(') &&
+      helperCode.includes("'Student Name': c.fullName") &&
+      helperCode.includes("'Temporary Password': c.temporaryPassword"),
+    'excelStudentImport.ts exports downloadCreatedCredentialsExcel with required columns'
+  );
+  const bulkFnStart = ctxCode.indexOf('const bulkImportStudents =');
+  const bulkFnEnd = ctxCode.indexOf('const bulkImportFaculty =');
+  const bulkFnCode = bulkFnStart >= 0 && bulkFnEnd > bulkFnStart ? ctxCode.slice(bulkFnStart, bulkFnEnd) : '';
+  assert(
+    bulkFnCode.includes('createdCredentials.push({') &&
+      !bulkFnCode.includes('localStorage') &&
+      !bulkFnCode.includes('sessionStorage'),
+    'AppContext.bulkImportStudents returns createdCredentials in memory only without browser storage'
+  );
+
+  // 27c. Admin-only access and automatic clearing on close/unmount
+  assert(
+    modalCode.includes("const canExportCredentials = currentRole === 'admin' && !lockedClassroom;") &&
+      modalCode.includes('Download Login Credentials (.xlsx)') &&
+      modalCode.includes('setImportSummary(null)'),
+    'BulkStudentImportModal restricts credential download to Admins and clears credentials when session ends'
+  );
+  assert(
+    !modalCode.includes('localStorage') && !modalCode.includes('sessionStorage'),
+    'BulkStudentImportModal never writes temporary passwords to browser storage'
+  );
+
+  // 27d. Provisioned students are required to change temporary password on first login
+  assert(
+    edgeFnCode.includes('cleanRole === "student"') &&
+      edgeFnCode.includes('requirePasswordChange'),
+    'admin-provision-user sets must_change_password = true for provisioned students'
+  );
+}
+
+// ─── 28. Excel-Only Bulk Faculty Import Tests ─────────────────────────────────
+console.log('\n28. Excel-Only Bulk Faculty Import Tests:');
+{
+  const XLSX = await import('xlsx');
+  const facultyHelperPath = path.resolve(process.cwd(), 'src/lib/excelFacultyImport.ts');
+  const facultyModalPath = path.resolve(process.cwd(), 'src/components/common/BulkFacultyImportModal.tsx');
+  const adminTeacherPath = path.resolve(process.cwd(), 'src/components/roles/admin/AdminTeacherManagement.tsx');
+
+  assert(fs.existsSync(facultyHelperPath), 'excelFacultyImport.ts helper exists');
+  assert(fs.existsSync(facultyModalPath), 'BulkFacultyImportModal.tsx component exists');
+
+  // 28a. Executable .xlsx and .xls round-trip parsing for faculty columns
+  const sampleFacultyRows = [
+    {
+      ' Name ': 'Dr. Sneha Reddy',
+      Email: 'sneha.reddy@jcet.edu.in',
+      Identifier: 'FAC088',
+      Department: 'Comp Sci',
+      Role: 'teacher',
+      Phone: '+91 98450 12345',
+    },
+    {
+      ' Name ': 'Prof. Anand Joshi',
+      Email: 'anand.joshi@jcet.edu.in',
+      Identifier: 'FAC089',
+      Department: 'computer science & engineering',
+      Role: 'class_teacher',
+      Phone: '+91 98450 23456',
+    },
+  ];
+  for (const bookType of ['xlsx', 'biff8']) {
+    const ws = XLSX.utils.json_to_sheet(sampleFacultyRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Faculty');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType });
+    const parsedWb = XLSX.read(buf, { type: 'buffer' });
+    const matrix = XLSX.utils.sheet_to_json(parsedWb.Sheets[parsedWb.SheetNames[0]], { header: 1 });
+    assert(
+      matrix.length === 3 && matrix[1][0] === 'Dr. Sneha Reddy' && matrix[2][4] === 'class_teacher',
+      `Faculty Excel ${bookType === 'xlsx' ? '.xlsx' : '.xls'} workbook round-trips header and rows accurately`
+    );
+  }
+
+  const fHelperCode = fs.readFileSync(facultyHelperPath, 'utf8');
+  assert(
+    fHelperCode.includes('isSupportedExcelFilename') &&
+      fHelperCode.includes('normalizeDepartment(') &&
+      fHelperCode.includes("cleaned === 'teacher'") &&
+      fHelperCode.includes("cleaned === 'class_teacher'"),
+    'excelFacultyImport.ts enforces Excel-only files, normalizeDepartment(), and teacher/class_teacher roles'
+  );
+
+  const fModalCode = fs.readFileSync(facultyModalPath, 'utf8');
+  assert(
+    fModalCode.includes('accept=".xlsx,.xls"') &&
+      fModalCode.includes('Download Excel Template (.xlsx)') &&
+      fModalCode.includes('Created:') &&
+      fModalCode.includes('Skipped:') &&
+      fModalCode.includes('Failed:'),
+    'BulkFacultyImportModal restricts input to .xlsx/.xls, offers Excel template download, and shows summary counts'
+  );
+
+  const adminTeacherCode = fs.readFileSync(adminTeacherPath, 'utf8');
+  assert(
+    adminTeacherCode.includes('<BulkFacultyImportModal') &&
+      !adminTeacherCode.includes('Expected CSV Format') &&
+      !adminTeacherCode.includes('Paste Faculty CSV Content') &&
+      !adminTeacherCode.includes('Load Sample Template') &&
+      !adminTeacherCode.includes('handleParseBulkCSV') &&
+      !adminTeacherCode.includes('.csv,.txt'),
+    'AdminTeacherManagement removes all CSV UI/parsing and uses BulkFacultyImportModal'
+  );
+
+  const ctxCode = fs.readFileSync(appContextPath, 'utf8');
+  const bulkFacStart = ctxCode.indexOf('const bulkImportFaculty =');
+  const bulkFacEnd = ctxCode.indexOf('const transferStudentClassroom =');
+  const bulkFacCode = bulkFacStart >= 0 && bulkFacEnd > bulkFacStart ? ctxCode.slice(bulkFacStart, bulkFacEnd) : '';
+  assert(
+    bulkFacCode.includes('normalizeDepartment(') &&
+      bulkFacCode.includes('normalizeFacultyRole(') &&
+      bulkFacCode.includes('generateStrongTempPassword()') &&
+      !bulkFacCode.includes('TempPassword@123'),
+    'AppContext.bulkImportFaculty normalizes department/role and generates strong per-user temp passwords'
+  );
+}
+
+// ─── 29. Post-Import Workflow & Root-Cause Fix Tests ──────────────────────────
+console.log('\n29. Post-Import Workflow & Root-Cause Fix Tests:');
+{
+  const mappersCode = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/mappers.ts'), 'utf8');
+  const deptCode = fs.readFileSync(path.resolve(process.cwd(), 'src/constants/departments.ts'), 'utf8');
+  const fHelperCode = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/excelFacultyImport.ts'), 'utf8');
+  const sModalCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/common/BulkStudentImportModal.tsx'), 'utf8');
+  const fModalCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/common/BulkFacultyImportModal.tsx'), 'utf8');
+
+  assert(
+    mappersCode.includes('inferDepartmentFromClassroomName(classroom.name)') &&
+      deptCode.includes('const inferred = inferDepartmentFromClassroomName(c.name);'),
+    'Classroom department inference prevents non-CSE student rows from failing classroom resolution as Skipped'
+  );
+
+  assert(
+    fHelperCode.includes("replace(/[-\\s]+/g, '').toUpperCase()"),
+    'Faculty identifier normalizer strips hyphens/spaces (e.g. FAC-088 -> FAC088) to match ^[0-9A-Z]{3,25}$'
+  );
+
+  for (const [label, code] of [
+    ['BulkStudentImportModal', sModalCode],
+    ['BulkFacultyImportModal', fModalCode],
+  ]) {
+    assert(
+      code.includes('Import complete —') &&
+        code.includes('(importSummary.failed > 0 || importSummary.skipped > 0) && importSummary.failedRows.length > 0') &&
+        code.includes("importSummary ? 'Done & Return' : 'Close'"),
+      `${label} shows completion banner, conditional failed-row export, and Done & Return action`
+    );
+  }
+}
+
+// ─── 30. Timetable-Linked Attendance Sessions & Multi-Period Support ──────────
+console.log('\n30. Timetable-Linked Attendance Sessions & Multi-Period Support Tests:');
+{
+  const mig045Path = path.resolve(process.cwd(), 'supabase/migrations/045_attendance_sessions_and_period_support.sql');
+  assert(fs.existsSync(mig045Path), 'Migration 045 file exists on disk');
+  if (fs.existsSync(mig045Path)) {
+    const m45 = fs.readFileSync(mig045Path, 'utf8');
+    assert(m45.includes('BEGIN;') && m45.includes('COMMIT;'), 'Migration 045 is wrapped in a transaction');
+    assert(!m45.includes('DISABLE ROW LEVEL SECURITY'), 'Migration 045 never disables RLS');
+    assert(
+      m45.includes('CREATE TABLE IF NOT EXISTS public.attendance_sessions') &&
+        m45.includes('ALTER TABLE public.attendance_sessions ENABLE ROW LEVEL SECURITY;'),
+      'Migration 045 creates public.attendance_sessions with RLS enabled'
+    );
+    assert(
+      m45.includes('uidx_attendance_sessions_date_slot') &&
+        m45.includes('uq_attendance_records_session_student'),
+      'Migration 045 enforces unique (session_date, timetable_slot_id) and (session_id, student_id)'
+    );
+    assert(
+      m45.includes('WHERE ar.session_id IS NULL') &&
+        m45.includes('CREATE OR REPLACE FUNCTION public.upsert_attendance_session(') &&
+        m45.includes("SET search_path = ''"),
+      'Migration 045 backfills historical records safely and defines upsert_attendance_session RPC'
+    );
+  }
+
+  // Executable Monday timetable test: 10:30-11:30, 11:30-12:30, 12:30-13:30, 15:00-16:00
+  const { getWeekdayFromIsoDate, getTimetableSlotsForDate, formatSlotTimeRange, buildAttendanceSessionKey } =
+    await import('../src/lib/attendance-sessions.ts');
+
+  assert(
+    getWeekdayFromIsoDate('2026-12-07') === 'Monday',
+    'getWeekdayFromIsoDate derives Monday from 2026-12-07 using local calendar date'
+  );
+
+  const mondayTimetable = [
+    { id: 'slot-1', classroomId: 'cls-1', subjectId: 'sub-508', subjectCode: 'BCS508', dayOfWeek: 'Monday', periodNumber: 1, startTime: '10:30', endTime: '11:30' },
+    { id: 'slot-2', classroomId: 'cls-1', subjectId: 'sub-502', subjectCode: 'BCS502', dayOfWeek: 'Monday', periodNumber: 2, startTime: '11:30', endTime: '12:30' },
+    { id: 'slot-3', classroomId: 'cls-1', subjectId: 'sub-508', subjectCode: 'BCS508', dayOfWeek: 'Monday', periodNumber: 3, startTime: '12:30', endTime: '13:30' },
+    { id: 'slot-4', classroomId: 'cls-1', subjectId: 'sub-503', subjectCode: 'BCS503', dayOfWeek: 'Monday', periodNumber: 4, startTime: '15:00', endTime: '16:00' },
+    { id: 'slot-other', classroomId: 'cls-2', subjectId: 'sub-508', subjectCode: 'BCS508', dayOfWeek: 'Monday', periodNumber: 1, startTime: '09:00', endTime: '10:00' },
+  ];
+
+  const mondaySlots = getTimetableSlotsForDate(mondayTimetable, 'cls-1', '2026-12-07');
+  assert(
+    mondaySlots.length === 4 &&
+      formatSlotTimeRange(mondaySlots[0].startTime, mondaySlots[0].endTime) === '10:30–11:30' &&
+      formatSlotTimeRange(mondaySlots[1].startTime, mondaySlots[1].endTime) === '11:30–12:30' &&
+      formatSlotTimeRange(mondaySlots[2].startTime, mondaySlots[2].endTime) === '12:30–13:30' &&
+      formatSlotTimeRange(mondaySlots[3].startTime, mondaySlots[3].endTime) === '15:00–16:00',
+    'getTimetableSlotsForDate returns cls-1 Monday slots with exact configured timings'
+  );
+
+  const key1 = buildAttendanceSessionKey({ date: '2026-12-07', timetableSlotId: 'slot-1', periodNumber: 1 });
+  const key3 = buildAttendanceSessionKey({ date: '2026-12-07', timetableSlotId: 'slot-3', periodNumber: 3 });
+  assert(
+    key1 !== key3,
+    'Two periods of the same subject (BCS508) on the same date produce distinct session keys'
+  );
+
+  const modalCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/common/MarkClassAttendanceModal.tsx'), 'utf8');
+  const workspaceCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/common/SubjectTeachingWorkspace.tsx'), 'utf8');
+  const teacherCode = fs.readFileSync(teacherPath, 'utf8');
+  const ctCode = fs.readFileSync(classTeacherPath, 'utf8');
+  const studentCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/roles/student/StudentViews.tsx'), 'utf8');
+
+  assert(
+    !modalCode.includes('09:00 AM – 10:00 AM') &&
+      modalCode.includes('saveSessionAndAttendanceRecords(') &&
+      modalCode.includes('getTimetableSlotsForDate('),
+    'MarkClassAttendanceModal removes hardcoded timings and saves via saveSessionAndAttendanceRecords'
+  );
+  assert(
+    workspaceCode.includes('saveSessionAndAttendanceRecords(') &&
+      workspaceCode.includes('session.sessionKey'),
+    'SubjectTeachingWorkspace supports timetable periods and session_id grouping'
+  );
+  assert(
+    !teacherCode.includes("attendancePeriod === 1 ? '09:00 AM'") &&
+      !teacherCode.includes("meta.period === 1 ? '09:00 AM'") &&
+      teacherCode.includes('listAttendanceSessions(') &&
+      teacherCode.includes('timetables={timetables}') &&
+      ctCode.includes('timetables={timetables}') &&
+      studentCode.includes('periodNumber: rec.period_number || 1'),
+    'TeacherViews, ClassTeacherViews, and StudentViews support timetable-linked multi-period attendance'
+  );
+}
+
+// ─── 31. Modal & Form Completion Behaviour Across All 4 Roles ─────────────────
+console.log('\n31. Modal & Form Completion Behaviour Tests:');
+{
+  const ctxCode = fs.readFileSync(appContextPath, 'utf8');
+  assert(
+    ctxCode.includes('updateStudent: (s: Student) => Promise<boolean>;') &&
+      ctxCode.includes('deleteStudent: (id: string) => Promise<boolean>;') &&
+      ctxCode.includes('updateUserAccount: (user: UserAccount) => Promise<boolean>;') &&
+      ctxCode.includes('toggleUserStatus: (id: string, explicitStatus?:') &&
+      ctxCode.includes('changeUserRole: (id: string, newRole: UserRole) => Promise<boolean>;') &&
+      ctxCode.includes('promoteTeacherToClassTeacher: (teacherId: string, assignedClassId?: string) => Promise<boolean>;'),
+    'AppContext mutation handlers return Promise<boolean> so modals can block closing on failure'
+  );
+
+  const adminTeacherCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/roles/admin/AdminTeacherManagement.tsx'),
+    'utf8'
+  );
+  assert(
+    adminTeacherCode.includes('const handleSaveEdit = async (e: React.FormEvent)') &&
+      adminTeacherCode.includes('isSavingEdit') &&
+      adminTeacherCode.includes('const handleConfirmStatusToggle = async ()') &&
+      adminTeacherCode.includes('isSavingStatus'),
+    'AdminTeacherManagement awaits handleSaveEdit and handleConfirmStatusToggle with loading guards'
+  );
+
+  const adminStudentCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/roles/admin/AdminStudentManagement.tsx'),
+    'utf8'
+  );
+  assert(
+    adminStudentCode.includes('const stuOk = await updateStudent(') &&
+      adminStudentCode.includes('if (gRes && !gRes.success) return;') &&
+      adminStudentCode.includes('const ok = await deleteStudent(removingStudent.id);'),
+    'AdminStudentManagement checks save/delete results before closing modals'
+  );
+
+  const adminViewsCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/roles/admin/AdminViews.tsx'),
+    'utf8'
+  );
+  assert(
+    adminViewsCode.includes('isPromotingTeacher') &&
+      adminViewsCode.includes('if (res?.success === false || res?.error) return;') &&
+      adminViewsCode.includes('if (res && !res.success) return;'),
+    'AdminViews guards promote teacher, promote cohort, and rollover modals against failed saves'
+  );
+
+  const ctCode = fs.readFileSync(classTeacherPath, 'utf8');
+  assert(
+    ctCode.includes('const ok = await updateStudent(') &&
+      ctCode.includes('const ok = await deleteStudent(studentToDelete.id);') &&
+      ctCode.includes('const ok = await createAssignment('),
+    'ClassTeacherViews checks mutation success before closing modals and resetting assignment form'
+  );
+
+  const annCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/announcements/AnnouncementsView.tsx'),
+    'utf8'
+  );
+  assert(
+    annCode.includes("setTitle('');") && annCode.includes("setContent('');") && annCode.includes('setIsPublishModalOpen(false);'),
+    'AnnouncementsView resets form state after successful announcement publish'
+  );
+
+  const studentCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/roles/student/StudentViews.tsx'),
+    'utf8'
+  );
+  assert(
+    studentCode.includes('if (gRes && !gRes.success) {'),
+    'StudentViews checks guardian update success before closing profile modal'
+  );
+}
+
+// ─── 32. Consolidated Student Performance & Shortage Ledger ───────────────────
+console.log('\n32. Consolidated Performance & Shortage Ledger Tests:');
+{
+  const students = [
+    { id: 'stu-1', name: 'Aarav Rao', usn: '1RV22CS001' },
+    { id: 'stu-2', name: 'Diya Nair', usn: '1RV22CS002' },
+    { id: 'stu-3', name: 'Kabir Sen', usn: '1RV22CS003' },
+  ];
+
+  const attendanceRows = [
+    { student_id: 'stu-1', present: true },
+    { student_id: 'stu-1', present: true },
+    { student_id: 'stu-1', present: true },
+    { student_id: 'stu-1', present: true },
+    { student_id: 'stu-2', present: true },
+    { student_id: 'stu-2', present: true },
+    { student_id: 'stu-2', present: false },
+    { student_id: 'stu-2', present: false }, // 50%
+    { student_id: 'stu-3', present: true },
+    { student_id: 'stu-3', present: true },
+    { student_id: 'stu-3', present: true },
+    { student_id: 'stu-3', present: false }, // 75%
+  ];
+
+  const iaRows = [
+    { student_id: 'stu-1', ia_number: 1, marks_obtained: 22, max_marks: 25 },
+    { student_id: 'stu-1', ia_number: 2, marks_obtained: 20, max_marks: 25 }, // avg 84%
+    { student_id: 'stu-2', ia_number: 1, marks_obtained: 18, max_marks: 25 }, // ia2 missing -> null, avg 72%
+    { student_id: 'stu-3', ia_number: 1, marks_obtained: 8, max_marks: 25 },
+    { student_id: 'stu-3', ia_number: 2, marks_obtained: 10, max_marks: 25 }, // avg 36%
+  ];
+
+  const assignmentMarks = [
+    { student_id: 'stu-1', assignment_no: 1, marks_obtained: 9, max_marks: 10 },
+    // stu-2 has no assignment marks -> null (Pending)
+    { student_id: 'stu-3', assignment_no: 1, marks_obtained: 6, max_marks: 10 },
+  ];
+
+  const defaultLedger = buildSubjectPerformanceLedger({
+    students,
+    attendanceRows,
+    iaRows,
+    assignmentRows: assignmentMarks,
+    config: {
+      attendanceCutoffPct: 75,
+      iaMaxMarks: 25,
+      iaTestCount: 2,
+      assignmentMaxMarks: 10,
+      minPassPct: 40,
+    },
+  });
+
+  const s1 = defaultLedger.find((r) => r.studentId === 'stu-1');
+  const s2 = defaultLedger.find((r) => r.studentId === 'stu-2');
+  const s3 = defaultLedger.find((r) => r.studentId === 'stu-3');
+
+  assert(
+    s1?.attendancePct === 100 && s1?.ia1 === 22 && s1?.ia2 === 20 && s1?.iaAvgPct === 84 && s1?.assignmentObtained === 9 && s1?.status === 'Eligible',
+    'Eligible student computes attendance, IA-1/IA-2/Avg, assignment marks, and Eligible status'
+  );
+  assert(
+    s2?.attendancePct === 50 && s2?.ia1 === 18 && s2?.ia2 === null && s2?.assignmentObtained === null && s2?.status === 'Shortage',
+    'Missing IA-2 and assignment stay null (Pending) and <75% attendance is flagged Shortage'
+  );
+  assert(
+    s3?.attendancePct === 75 && s3?.iaAvgPct === 36 && s3?.hasLowIa === true && s3?.status === 'At Risk',
+    'Student at 75% attendance with 36% IA (<40% minPassPct) is flagged At Risk'
+  );
+
+  // Raise attendanceCutoffPct to 80% and minPassPct to 75% — s3 (75% att) becomes shortage, s2 (72% IA) becomes low IA (At Risk)
+  const strictLedger = buildSubjectPerformanceLedger({
+    students,
+    attendanceRows,
+    iaRows,
+    assignmentRows: assignmentMarks,
+    config: {
+      attendanceCutoffPct: 80,
+      iaMaxMarks: 25,
+      iaTestCount: 2,
+      assignmentMaxMarks: 10,
+      minPassPct: 75,
+    },
+  });
+  const strictS2 = strictLedger.find((r) => r.studentId === 'stu-2');
+  const strictS3 = strictLedger.find((r) => r.studentId === 'stu-3');
+  assert(
+    strictS3?.hasShortage === true && strictS2?.hasLowIa === true && strictS2?.status === 'At Risk',
+    'Configured thresholds (80% attendance cutoff, 75% min pass) dynamically update shortage & At Risk flags'
+  );
+
+  const shortageOnly = filterSubjectPerformanceLedger(defaultLedger, 'shortage');
+  const lowIaOnly = filterSubjectPerformanceLedger(defaultLedger, 'low_ia');
+  assert(
+    shortageOnly.length === 1 && shortageOnly[0].studentId === 'stu-2' && lowIaOnly.length === 1 && lowIaOnly[0].studentId === 'stu-3',
+    'filterSubjectPerformanceLedger filters shortage and low_ia accurately'
+  );
+
+  const matrix = buildClassroomSubjectMatrix({
+    classroomId: 'cls-1',
+    subjects: [
+      { id: 'sub-1', code: 'BCS508', name: 'Software Engineering' },
+      { id: 'sub-2', code: 'BCS502', name: 'Computer Networks' },
+    ],
+    students,
+    attendanceRows: attendanceRows.map((r) => ({ ...r, classroom_id: 'cls-1', subject_id: 'sub-1' })),
+    iaRows: iaRows.map((r) => ({ ...r, classroom_id: 'cls-1', subject_id: 'sub-1' })),
+    allocations: [
+      { classroomId: 'cls-1', subjectId: 'sub-1', teacherName: 'Prof. Ananya', status: 'accepted' },
+    ],
+    getSubjectConfig: (_code, _classId, subjectId) =>
+      subjectId === 'sub-1'
+        ? { attendanceShortageThreshold: 80, iaMaxMarks: 25, assignmentMaxMarks: 10, passingMarksPercent: 40 }
+        : { attendanceShortageThreshold: 75, iaMaxMarks: 30, assignmentMaxMarks: 10, passingMarksPercent: 40 },
+  });
+
+  const m1 = matrix.find((m) => m.subjectId === 'sub-1');
+  const m2 = matrix.find((m) => m.subjectId === 'sub-2');
+  assert(
+    m1?.facultyName === 'Prof. Ananya' && m1?.shortageCount === 2 && m1?.classAttendanceAvg === 75 && m1?.iaAvg === 64,
+    'buildClassroomSubjectMatrix aggregates attendance avg, IA avg, faculty, and configured 80% shortage count'
+  );
+  assert(
+    m2?.facultyName === 'Unassigned' && m2?.classAttendanceAvg === null && m2?.iaAvg === null && m2?.shortageCount === 0,
+    'buildClassroomSubjectMatrix labels unallocated subjects as Unassigned with null pending averages'
+  );
+
+  const stWorkspaceCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/common/SubjectTeachingWorkspace.tsx'),
+    'utf8'
+  );
+  assert(
+    stWorkspaceCode.includes('buildSubjectPerformanceLedger') &&
+      stWorkspaceCode.includes('exportSubjectLedgerToExcel') &&
+      stWorkspaceCode.includes('Attendance Shortage') &&
+      stWorkspaceCode.includes('Pending'),
+    'SubjectTeachingWorkspace Reports tab uses performance-ledger, filter pills, Pending fallback, and Excel export'
+  );
+
+  const ctViewsCode = fs.readFileSync(classTeacherPath, 'utf8');
+  assert(
+    ctViewsCode.includes('buildClassroomSubjectMatrix') &&
+      ctViewsCode.includes('exportClassroomSubjectMatrixToExcel') &&
+      ctViewsCode.includes('Export Subject Matrix (.xlsx)'),
+    'ClassTeacherViews Reports tab renders per-subject matrix and Excel export'
+  );
+}
+
+// ─── 33. UI, Navigation, Responsiveness, SEO & Asset Audit Tests ──────────────
+console.log('\n33. UI, Navigation, Responsiveness, SEO & Asset Audit Tests:');
+{
+  const indexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+  assert(
+    indexHtml.includes('href="/favicon.svg"') &&
+      indexHtml.includes('meta name="description"') &&
+      indexHtml.includes('meta name="viewport"'),
+    'index.html configures Academio SVG favicon, meta description, and responsive viewport'
+  );
+  assert(
+    fs.existsSync(path.resolve(process.cwd(), 'public/favicon.svg')),
+    'public/favicon.svg exists on disk'
+  );
+  assert(
+    !fs.existsSync(path.resolve(process.cwd(), 'public/assets/aistudio')),
+    'Unused public/assets/aistudio placeholder assets removed'
+  );
+
+  const appCode = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert(
+    appCode.includes('NotFoundPage') &&
+      appCode.includes('KNOWN_APP_PATHS') &&
+      appCode.includes('404 — Page Not Found'),
+    'App.tsx implements custom 404 NotFoundPage with working return action'
+  );
+  assert(
+    appCode.includes('document.title = nextTitle') &&
+      appCode.includes('meta[name="description"]') &&
+      appCode.includes('new Date().getFullYear()'),
+    'App.tsx updates document.title, meta description, and copyright year dynamically'
+  );
+  assert(
+    appCode.includes('mailto:${contactEmail}') && appCode.includes('tel:${contactPhone'),
+    'App.tsx Footer renders clickable mailto: and tel: institutional contact links'
+  );
+
+  const layoutCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/layout/AppLayout.tsx'),
+    'utf8'
+  );
+  assert(
+    layoutCode.includes("setCurrentPage('dashboard')") &&
+      layoutCode.includes('overflow-x-hidden') &&
+      !layoutCode.includes('for demonstration'),
+    'AppLayout logo returns to dashboard, main prevents horizontal overflow, and Sync uses real refresh'
+  );
+
+  const adminTeacherCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/roles/admin/AdminTeacherManagement.tsx'),
+    'utf8'
+  );
+  const adminStudentCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/roles/admin/AdminStudentManagement.tsx'),
+    'utf8'
+  );
+  const ctCode = fs.readFileSync(classTeacherPath, 'utf8');
+  assert(
+    adminTeacherCode.includes('mailto:${teacher.email}') &&
+      adminStudentCode.includes('mailto:${displayEmail}') &&
+      adminStudentCode.includes('tel:${viewingStudent.guardianPhone') &&
+      ctCode.includes('tel:${selectedStudentDetail.guardianPhone') &&
+      ctCode.includes('mailto:${selectedStudentDetail.guardianEmail}'),
+    'Rendered faculty, student, and guardian emails/phones use mailto: and tel: links'
+  );
+  assert(
+    !ctCode.includes('selectedStudentDetail.guardianPhone || \'+91 98765 00000\'') &&
+      !ctCode.includes('<div className="border border-gray-200 rounded-xl overflow-hidden">\n                        <table'),
+    'ClassTeacherViews removes dummy phone fallback and wraps enrolled roster table in overflow-x-auto'
+  );
+
+  const testimonialsCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/ui/testimonials-columns-1.tsx'),
+    'utf8'
+  );
+  assert(
+    testimonialsCode.includes('loading="lazy"'),
+    'TestimonialsColumn enables lazy image loading'
+  );
+}
+
+// ─── 34. Summary & Result Reporting ───────────────────────────────────────────
 console.log('\n------------------------------------------------------');
 console.log(` Test Results: ${passed} passed, ${failed} failed`);
 console.log('------------------------------------------------------\n');

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Download,
   FileText,
   Loader2,
@@ -19,30 +20,45 @@ import {
 import {
   AttendanceRecordInsert,
   AttendanceRecordRow,
+  AttendanceSessionRow,
   AssignmentMarkInsert,
   AssignmentMarkRow,
   IAMarkInsert,
   IAMarkRow,
   PersistentAssignmentRow,
   isSupabaseConfigured,
+  listAttendanceSessions,
   listAssignmentMarks,
   listAssignmentSubmissions,
-  listAttendanceByDate,
   listIAMarks,
   listPersistentAssignments,
+  listSubjectAttendance,
+  saveSessionAndAttendanceRecords,
   upsertAssignmentMarks,
-  upsertAttendanceRecords,
   upsertIAMarks,
   AssignmentSubmissionRow,
 } from '../../lib/supabase';
-import { Assignment, Student, SubjectAssessmentConfig, TeacherCourse } from '../../types/academic';
+import {
+  formatSlotTimeRange,
+  getTimetableSlotsForDate,
+  getWeekdayFromIsoDate,
+} from '../../lib/attendance-sessions';
+import {
+  buildSubjectPerformanceLedger,
+  exportSubjectLedgerToExcel,
+  filterSubjectPerformanceLedger,
+  LedgerFilterType,
+} from '../../lib/performance-ledger';
+import { Assignment, Student, SubjectAssessmentConfig, TeacherCourse, TimetableEntry } from '../../types/academic';
 import { UserAvatar } from '../ui/UserAvatar';
+import { MarkClassAttendanceModal } from './MarkClassAttendanceModal';
 
 interface SubjectTeachingWorkspaceProps {
   courses: TeacherCourse[];
   students: Student[];
+  timetables?: TimetableEntry[];
   currentUserId: string;
-  getSubjectConfig: (subjectCode: string) => SubjectAssessmentConfig;
+  getSubjectConfig: (subjectCode: string, classroomId?: string, subjectId?: string) => SubjectAssessmentConfig;
   demoAssignments?: Assignment[];
   showToast: (message: string, type?: 'success' | 'info' | 'warning' | 'error') => void;
   onDataSaved?: () => Promise<void> | void;
@@ -57,6 +73,7 @@ interface SubjectTeachingWorkspaceProps {
 export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> = ({
   courses,
   students,
+  timetables = [],
   currentUserId,
   getSubjectConfig,
   demoAssignments = [],
@@ -92,9 +109,16 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
 
   // Attendance State
   const [attDate, setAttDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [attPeriod, setAttPeriod] = useState<number>(1);
+  const [attSlotId, setAttSlotId] = useState<string>('');
   const [attMap, setAttMap] = useState<Record<string, boolean>>({});
   const [isLoadingAtt, setIsLoadingAtt] = useState(false);
   const [isSavingAtt, setIsSavingAtt] = useState(false);
+  const [isAttWizardOpen, setIsAttWizardOpen] = useState(false);
+  const [subjectAttRows, setSubjectAttRows] = useState<AttendanceRecordRow[]>([]);
+  const [subjectAttSessions, setSubjectAttSessions] = useState<AttendanceSessionRow[]>([]);
+  const [isLoadingAttHistory, setIsLoadingAttHistory] = useState(false);
+  const [demoAttSessions, setDemoAttSessions] = useState<Record<string, { period: number; slotId?: string; timeRange?: string; map: Record<string, boolean> }>>({});
 
   // IA Marks State
   const [iaRows, setIaRows] = useState<IAMarkRow[]>([]);
@@ -110,6 +134,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
   const [assignDraft, setAssignDraft] = useState<Record<string, string>>({});
   const [isLoadingAssign, setIsLoadingAssign] = useState(false);
   const [isSavingAssign, setIsSavingAssign] = useState(false);
+  const [reportFilter, setReportFilter] = useState<LedgerFilterType>('all');
 
   const courseStudents = useMemo(() => {
     if (!selectedCourse) return [];
@@ -119,13 +144,200 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
   }, [students, selectedCourse]);
 
   const subjectCfg = useMemo(
-    () => (selectedCourse ? getSubjectConfig(selectedCourse.code) : null),
+    () => (selectedCourse ? getSubjectConfig(selectedCourse.code, selectedCourse.classId, selectedCourse.subjectId) : null),
     [selectedCourse, getSubjectConfig]
   );
 
-  // Load Attendance for selectedCourse + attDate
+  const attWeekday = useMemo(() => getWeekdayFromIsoDate(attDate), [attDate]);
+
+  const attDaySlots = useMemo(
+    () => (selectedCourse ? getTimetableSlotsForDate(timetables, selectedCourse.classId, attDate) : []),
+    [timetables, selectedCourse, attDate]
+  );
+
+  const matchingAttSlots = useMemo(
+    () =>
+      selectedCourse
+        ? attDaySlots.filter(
+            (s) => s.subjectId === selectedCourse.subjectId || s.subjectCode === selectedCourse.code
+          )
+        : [],
+    [attDaySlots, selectedCourse]
+  );
+
+  const activeAttSlot = useMemo(
+    () => matchingAttSlots.find((s) => s.id === attSlotId) || null,
+    [matchingAttSlots, attSlotId]
+  );
+
   useEffect(() => {
-    let cancelled = false;
+    if (!selectedCourse) return;
+    const stillValid = attSlotId && matchingAttSlots.some((s) => s.id === attSlotId);
+    if (!stillValid) {
+      const first = matchingAttSlots[0] || null;
+      setAttSlotId(first ? first.id : '');
+      setAttPeriod(first ? first.periodNumber : 1);
+    }
+  }, [selectedCourse?.id, attDate, matchingAttSlots]);
+
+  // Load Attendance History for selectedCourse (strictly scoped to classroom_id + subject_id)
+  const loadSubjectAttendanceHistory = useCallback(async () => {
+    if (!selectedCourse) {
+      setSubjectAttRows([]);
+      setSubjectAttSessions([]);
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      setSubjectAttRows([]);
+      setSubjectAttSessions([]);
+      return;
+    }
+    setIsLoadingAttHistory(true);
+    try {
+      const [sessRes, recRes] = await Promise.all([
+        listAttendanceSessions({
+          classroomId: selectedCourse.classId,
+          subjectId: selectedCourse.subjectId,
+        }),
+        listSubjectAttendance({
+          classroomId: selectedCourse.classId,
+          subjectId: selectedCourse.subjectId,
+        }),
+      ]);
+      if (!sessRes.error) {
+        setSubjectAttSessions((sessRes.data ?? []) as AttendanceSessionRow[]);
+      }
+      if (!recRes.error) {
+        setSubjectAttRows((recRes.data ?? []) as AttendanceRecordRow[]);
+      }
+    } finally {
+      setIsLoadingAttHistory(false);
+    }
+  }, [selectedCourse?.classId, selectedCourse?.subjectId]);
+
+  useEffect(() => {
+    setSubjectAttRows([]);
+    setSubjectAttSessions([]);
+    if (selectedCourse && (workspaceTab === 'attendance' || workspaceTab === 'reports')) {
+      loadSubjectAttendanceHistory();
+    }
+  }, [selectedCourse?.classId, selectedCourse?.subjectId, workspaceTab, loadSubjectAttendanceHistory]);
+
+  const pastSessions = useMemo(() => {
+    if (!selectedCourse) return [];
+    if (!isSupabaseConfigured) {
+      const prefix = `${selectedCourse.classId}::${selectedCourse.subjectId}::`;
+      type DemoAttSessionEntry = { period: number; slotId?: string; timeRange?: string; map: Record<string, boolean> };
+      return (Object.entries(demoAttSessions) as [string, DemoAttSessionEntry][])
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, entry]) => {
+          const rest = key.slice(prefix.length);
+          const date = rest.split('::')[0];
+          const values = Object.values(entry.map);
+          const presentCount = values.filter(Boolean).length;
+          return {
+            sessionKey: key,
+            sessionId: undefined as string | undefined,
+            timetableSlotId: entry.slotId,
+            periodNumber: entry.period,
+            timeRange: entry.timeRange,
+            date,
+            presentCount,
+            totalCount: values.length,
+            records: entry.map,
+          };
+        })
+        .sort((a, b) => b.date.localeCompare(a.date) || b.periodNumber - a.periodNumber);
+    }
+
+    const sessionById = new Map<string, AttendanceSessionRow>();
+    subjectAttSessions.forEach((s) => sessionById.set(s.id, s));
+
+    const grouped = new Map<
+      string,
+      {
+        sessionId?: string;
+        timetableSlotId?: string | null;
+        date: string;
+        periodNumber: number;
+        timeRange?: string;
+        rows: AttendanceRecordRow[];
+      }
+    >();
+
+    for (const r of subjectAttRows) {
+      if (r.classroom_id !== selectedCourse.classId || r.subject_id !== selectedCourse.subjectId) {
+        continue;
+      }
+      const sess = r.session_id ? sessionById.get(r.session_id) : undefined;
+      const periodNumber = sess?.period_number ?? r.period_number ?? 1;
+      const key = r.session_id ? `session:${r.session_id}` : `legacy:${r.date_attended}:p${periodNumber}`;
+      let entry = grouped.get(key);
+      if (!entry) {
+        entry = {
+          sessionId: r.session_id || undefined,
+          timetableSlotId: sess?.timetable_slot_id,
+          date: sess?.session_date || r.date_attended,
+          periodNumber,
+          timeRange:
+            sess?.start_time || sess?.end_time
+              ? formatSlotTimeRange(sess.start_time, sess.end_time)
+              : undefined,
+          rows: [],
+        };
+        grouped.set(key, entry);
+      }
+      entry.rows.push(r);
+    }
+
+    return Array.from(grouped.entries())
+      .map(([sessionKey, entry]) => {
+        const presentCount = entry.rows.filter((r) => r.present).length;
+        const records: Record<string, boolean> = {};
+        for (const r of entry.rows) {
+          records[r.student_id] = r.present;
+        }
+        return {
+          sessionKey,
+          sessionId: entry.sessionId,
+          timetableSlotId: entry.timetableSlotId || undefined,
+          periodNumber: entry.periodNumber,
+          timeRange: entry.timeRange,
+          date: entry.date,
+          presentCount,
+          totalCount: entry.rows.length,
+          records,
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.periodNumber - a.periodNumber);
+  }, [selectedCourse, subjectAttRows, subjectAttSessions, demoAttSessions]);
+
+  const savedSessionForAttDate = useMemo(() => {
+    if (attSlotId) {
+      return (
+        pastSessions.find(
+          (s) => s.date === attDate && s.timetableSlotId === attSlotId
+        ) ?? null
+      );
+    }
+    return (
+      pastSessions.find(
+        (s) => s.date === attDate && !s.timetableSlotId && s.periodNumber === attPeriod
+      ) ?? null
+    );
+  }, [pastSessions, attDate, attSlotId, attPeriod]);
+
+  const isAttDirty = useMemo(() => {
+    if (!savedSessionForAttDate) return true;
+    return courseStudents.some((stu) => {
+      const current = attMap[stu.id] ?? true;
+      const saved = savedSessionForAttDate.records[stu.id];
+      return saved === undefined ? true : current !== saved;
+    });
+  }, [savedSessionForAttDate, courseStudents, attMap]);
+
+  // Sync Attendance roster toggles for selectedCourse + attDate + period/slot
+  useEffect(() => {
     if (!selectedCourse || workspaceTab !== 'attendance') return;
 
     const defaults: Record<string, boolean> = {};
@@ -133,45 +345,17 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
       defaults[s.id] = true;
     });
 
-    if (!isSupabaseConfigured) {
+    if (savedSessionForAttDate) {
+      setAttMap({ ...defaults, ...savedSessionForAttDate.records });
+    } else {
       setAttMap(defaults);
-      return;
     }
-
-    const loadAtt = async () => {
-      setIsLoadingAtt(true);
-      try {
-        const res = await listAttendanceByDate({
-          classroomId: selectedCourse.classId,
-          subjectId: selectedCourse.subjectId,
-          date: attDate,
-        });
-        if (cancelled) return;
-        const rows = (res.data ?? []) as AttendanceRecordRow[];
-        if (rows.length > 0) {
-          const loaded: Record<string, boolean> = { ...defaults };
-          rows.forEach((r) => {
-            loaded[r.student_id] = r.present;
-          });
-          setAttMap(loaded);
-        } else {
-          setAttMap(defaults);
-        }
-      } finally {
-        if (!cancelled) setIsLoadingAtt(false);
-      }
-    };
-
-    loadAtt();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedCourse?.id, attDate, workspaceTab, courseStudents.length]);
+  }, [selectedCourse?.id, attDate, attPeriod, attSlotId, workspaceTab, courseStudents.length, savedSessionForAttDate]);
 
   // Load IA Marks for selectedCourse
   useEffect(() => {
     let cancelled = false;
-    if (!selectedCourse || workspaceTab !== 'ia') return;
+    if (!selectedCourse || (workspaceTab !== 'ia' && workspaceTab !== 'reports')) return;
 
     if (!isSupabaseConfigured) {
       setIaRows([]);
@@ -209,7 +393,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
   // Load Assignments & Assignment Marks for selectedCourse
   useEffect(() => {
     let cancelled = false;
-    if (!selectedCourse || workspaceTab !== 'assignments') return;
+    if (!selectedCourse || (workspaceTab !== 'assignments' && workspaceTab !== 'reports')) return;
 
     if (!isSupabaseConfigured) {
       setPersistentAssignments([]);
@@ -276,7 +460,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
     setIsSavingAtt(true);
     try {
       if (isSupabaseConfigured) {
-        const payload: AttendanceRecordInsert[] = courseStudents.map((s) => ({
+        const payload = courseStudents.map((s) => ({
           classroom_id: selectedCourse.classId,
           subject_id: selectedCourse.subjectId,
           date_attended: attDate,
@@ -284,14 +468,41 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
           present: attMap[s.id] ?? true,
           recorded_by: currentUserId || null,
         }));
-        const { error } = await upsertAttendanceRecords(payload);
+        const { error } = await saveSessionAndAttendanceRecords({
+          classroomId: selectedCourse.classId,
+          subjectId: selectedCourse.subjectId,
+          sessionDate: attDate,
+          periodNumber: attPeriod,
+          timetableSlotId: activeAttSlot?.id || null,
+          startTime: activeAttSlot?.startTime || null,
+          endTime: activeAttSlot?.endTime || null,
+          records: payload,
+        });
         if (error) {
           showToast(`Failed to save attendance: ${error}`, 'error');
           return;
         }
+        await loadSubjectAttendanceHistory();
         await onDataSaved?.();
+      } else {
+        const key = `${selectedCourse.classId}::${selectedCourse.subjectId}::${attDate}::${attSlotId || `p${attPeriod}`}`;
+        const snapshot: Record<string, boolean> = {};
+        courseStudents.forEach((s) => {
+          snapshot[s.id] = attMap[s.id] ?? true;
+        });
+        setDemoAttSessions((prev) => ({
+          ...prev,
+          [key]: {
+            period: attPeriod,
+            slotId: attSlotId || undefined,
+            timeRange: activeAttSlot
+              ? formatSlotTimeRange(activeAttSlot.startTime, activeAttSlot.endTime)
+              : undefined,
+            map: snapshot,
+          },
+        }));
       }
-      showToast(`Attendance saved for ${selectedCourse.code} (${attDate})`, 'success');
+      showToast(`Attendance saved for ${selectedCourse.code} (${attDate} · Period ${attPeriod})`, 'success');
     } finally {
       setIsSavingAtt(false);
     }
@@ -299,6 +510,10 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
 
   const handleSaveIA = async () => {
     if (!selectedCourse || !subjectCfg) return;
+    if (subjectCfg.isMarksLocked) {
+      showToast(`Marks ledger for ${selectedCourse.code} is locked by your Class Teacher.`, 'error');
+      return;
+    }
     const maxMarks = subjectCfg.iaMaxMarks || 30;
     const testCount = Math.min(3, Math.max(1, subjectCfg.iaTestCount || 2));
     const records: IAMarkInsert[] = [];
@@ -347,6 +562,10 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
 
   const handleSaveAssignmentMarks = async () => {
     if (!selectedCourse || !subjectCfg) return;
+    if (subjectCfg.isMarksLocked) {
+      showToast(`Marks ledger for ${selectedCourse.code} is locked by your Class Teacher.`, 'error');
+      return;
+    }
     const maxMarks = subjectCfg.assignmentMaxMarks || 20;
     const records: AssignmentMarkInsert[] = [];
 
@@ -538,12 +757,14 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 bg-gray-100/80 p-1 rounded-xl self-start lg:self-auto">
+          <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap w-full lg:w-auto pb-1 lg:pb-0">
             <button
               type="button"
               onClick={() => setWorkspaceTab('overview')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                workspaceTab === 'overview' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+              className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                workspaceTab === 'overview'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               <Users size={13} />
@@ -552,8 +773,10 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
             <button
               type="button"
               onClick={() => setWorkspaceTab('attendance')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                workspaceTab === 'attendance' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+              className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                workspaceTab === 'attendance'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               <CalendarCheck size={13} />
@@ -562,8 +785,10 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
             <button
               type="button"
               onClick={() => setWorkspaceTab('ia')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                workspaceTab === 'ia' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+              className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                workspaceTab === 'ia'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               <Award size={13} />
@@ -572,8 +797,10 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
             <button
               type="button"
               onClick={() => setWorkspaceTab('assignments')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                workspaceTab === 'assignments' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+              className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                workspaceTab === 'assignments'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               <FileText size={13} />
@@ -582,8 +809,10 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
             <button
               type="button"
               onClick={() => setWorkspaceTab('reports')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                workspaceTab === 'reports' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+              className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                workspaceTab === 'reports'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               <BarChart3 size={13} />
@@ -623,7 +852,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
               <button
                 type="button"
                 onClick={() => onOpenCreateAssignment(selectedCourse)}
-                className="px-3 py-1.5 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus size={13} /> New Assignment
               </button>
@@ -673,28 +902,96 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
 
       {/* SUB-TAB 1: ATTENDANCE */}
       {workspaceTab === 'attendance' && (
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-5 shadow-xs space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
-            <div className="flex items-center gap-2">
-              <Calendar size={15} className="text-blue-600" />
-              <label className="text-xs font-bold text-gray-700">Session Date:</label>
-              <input
-                type="date"
-                value={attDate}
-                onChange={(e) => setAttDate(e.target.value)}
-                className="px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-semibold bg-gray-50"
-              />
-            </div>
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Calendar size={15} className="text-blue-600" />
+                <label className="text-xs font-bold text-gray-700">Session Date:</label>
+                <input
+                  type="date"
+                  value={attDate}
+                  onChange={(e) => setAttDate(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-semibold bg-gray-50"
+                />
+                <select
+                  value={attSlotId ? `slot:${attSlotId}` : `period:${attPeriod}`}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.startsWith('slot:')) {
+                      const slot = matchingAttSlots.find((s) => s.id === val.slice(5));
+                      if (slot) {
+                        setAttSlotId(slot.id);
+                        setAttPeriod(slot.periodNumber);
+                      }
+                    } else if (val.startsWith('period:')) {
+                      setAttSlotId('');
+                      setAttPeriod(Number(val.slice(7)) || 1);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border border-gray-200 text-xs font-semibold bg-gray-50"
+                >
+                  {attDaySlots.length > 0 && (
+                    <optgroup label={`${attWeekday || 'Day'} Timetable`}>
+                      {attDaySlots.map((slot) => {
+                        const isOwn =
+                          slot.subjectId === selectedCourse.subjectId ||
+                          slot.subjectCode === selectedCourse.code;
+                        return (
+                          <option key={slot.id} value={`slot:${slot.id}`} disabled={!isOwn}>
+                            Period {slot.periodNumber} · {slot.subjectCode} ({formatSlotTimeRange(slot.startTime, slot.endTime)})
+                            {isOwn ? '' : ' — Other Subject'}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                  {matchingAttSlots.length === 0 && (
+                    <optgroup label={attDaySlots.length > 0 ? 'Extra / Substitution' : `No Slots (${attWeekday || 'Date'})`}>
+                      {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
+                        <option key={p} value={`period:${p}`}>
+                          Period {p}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                {savedSessionForAttDate ? (
+                  isAttDirty ? (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                      Saved Session · Unsaved Changes
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      Saved Session ({savedSessionForAttDate.presentCount}/{savedSessionForAttDate.totalCount} Present)
+                    </span>
+                  )
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-gray-100 text-gray-600 border border-gray-200">
+                    Unsaved Draft
+                  </span>
+                )}
+              </div>
 
-            <button
-              type="button"
-              disabled={isSavingAtt || isLoadingAtt}
-              onClick={handleSaveAttendance}
-              className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 self-start sm:self-auto"
-            >
-              {isSavingAtt ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-              <span>{isSavingAtt ? 'Saving...' : 'Save Attendance'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setIsAttWizardOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <CalendarCheck size={13} />
+                <span>Mark Class Attendance</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSavingAtt || isLoadingAtt}
+                onClick={handleSaveAttendance}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingAtt ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                <span>{isSavingAtt ? 'Saving...' : 'Save Attendance'}</span>
+              </button>
+            </div>
           </div>
 
           {isLoadingAtt ? (
@@ -747,6 +1044,79 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
               })}
             </div>
           )}
+          </div>
+
+          {/* Past Sessions History */}
+          <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Clock size={15} className="text-gray-700" />
+                <h4 className="text-xs font-black text-gray-900 uppercase tracking-wider">
+                  Past Sessions ({pastSessions.length})
+                </h4>
+              </div>
+              <span className="text-[11px] text-gray-500 font-medium">
+                {selectedCourse.className} · {selectedCourse.code}
+              </span>
+            </div>
+
+            {isLoadingAttHistory ? (
+              <div className="py-6 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
+                <Loader2 size={14} className="animate-spin text-blue-600" />
+                <span>Loading past sessions...</span>
+              </div>
+            ) : pastSessions.length === 0 ? (
+              <div className="py-6 text-center text-xs text-gray-400">
+                No saved attendance sessions yet for {selectedCourse.code}.
+              </div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {pastSessions.map((session) => {
+                  const isActiveSession = savedSessionForAttDate?.sessionKey === session.sessionKey;
+                  return (
+                    <button
+                      key={session.sessionKey}
+                      type="button"
+                      onClick={() => {
+                        setAttDate(session.date);
+                        setAttPeriod(session.periodNumber);
+                        setAttSlotId(session.timetableSlotId || '');
+                        const nextMap: Record<string, boolean> = {};
+                        courseStudents.forEach((s) => {
+                          nextMap[s.id] = session.records[s.id] ?? true;
+                        });
+                        setAttMap(nextMap);
+                      }}
+                      className={`w-full py-2.5 px-3 rounded-xl flex items-center justify-between gap-3 text-xs text-left transition-colors cursor-pointer ${
+                        isActiveSession
+                          ? 'bg-blue-50/70 border border-blue-200'
+                          : 'hover:bg-gray-50 border border-transparent'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <Calendar size={14} className={isActiveSession ? 'text-blue-600 shrink-0' : 'text-gray-400 shrink-0'} />
+                        <span className="font-mono font-bold text-gray-900">{session.date}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 text-[10px] font-bold">
+                          Period {session.periodNumber}{session.timeRange ? ` (${session.timeRange})` : ''}
+                        </span>
+                        {isActiveSession && (
+                          <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10px] font-bold">
+                            Loaded
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          {session.presentCount} / {session.totalCount} Present
+                        </span>
+                        <ChevronRight size={14} className="text-gray-400" />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -758,13 +1128,16 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
               <h4 className="text-sm font-black text-gray-900">Internal Assessment Marks</h4>
               <p className="text-[11px] text-gray-500">
                 Configured Max Marks: <strong>{iaMaxMarks}</strong> per test · <strong>{iaTestCount}</strong> IA test{iaTestCount === 1 ? '' : 's'}
+                {subjectCfg?.isMarksLocked && (
+                  <span className="ml-2 text-rose-600 font-bold">· Ledger Locked</span>
+                )}
               </p>
             </div>
             <button
               type="button"
-              disabled={isSavingIA || isLoadingIA}
+              disabled={isSavingIA || isLoadingIA || Boolean(subjectCfg?.isMarksLocked)}
               onClick={handleSaveIA}
-              className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 self-start sm:self-auto"
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 self-start sm:self-auto cursor-pointer"
             >
               {isSavingIA ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
               <span>{isSavingIA ? 'Saving...' : 'Save IA Marks'}</span>
@@ -813,6 +1186,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
                               type="number"
                               min={0}
                               max={iaMaxMarks}
+                              disabled={Boolean(subjectCfg?.isMarksLocked)}
                               value={iaDraft[stu.id]?.[iaNo] ?? ''}
                               onChange={(e) => {
                                 const val = e.target.value;
@@ -868,7 +1242,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
               type="button"
               disabled={isSavingAssign || isLoadingAssign}
               onClick={handleSaveAssignmentMarks}
-              className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 self-start sm:self-auto"
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 self-start sm:self-auto cursor-pointer"
             >
               {isSavingAssign ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
               <span>{isSavingAssign ? 'Saving...' : 'Save Marks'}</span>
@@ -936,70 +1310,282 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
         </div>
       )}
 
-      {/* SUB-TAB 4: SUBJECT PERFORMANCE & REPORTS */}
+      {/* SUB-TAB 4: CONSOLIDATED STUDENT PERFORMANCE & SHORTAGE LEDGER */}
       {workspaceTab === 'reports' && (() => {
-        const conducted = courseStudents.filter((s) => (s.totalClassesHeld ?? 0) > 0);
-        const avgAtt = conducted.length > 0
-          ? Number((conducted.reduce((acc, s) => acc + s.overallAttendance, 0) / conducted.length).toFixed(1))
-          : null;
-        const threshold = subjectCfg?.attendanceShortageThreshold ?? 75;
-        const shortageCount = conducted.filter((s) => s.overallAttendance < threshold).length;
+        const ledgerConfig = {
+          attendanceCutoffPct: subjectCfg?.attendanceShortageThreshold ?? 75,
+          iaMaxMarks: subjectCfg?.iaMaxMarks ?? 25,
+          iaTestCount: subjectCfg?.iaTestCount ?? 2,
+          assignmentMaxMarks: subjectCfg?.assignmentMaxMarks ?? 10,
+          minPassPct: subjectCfg?.passingMarksPercent ?? 40,
+        };
 
-        const handleExportSubjectCSV = () => {
-          const header = ['USN', 'Student Name', 'Class', 'Overall Attendance %', 'Avg IA'];
-          const rows = courseStudents.map((s) => [
-            s.usn || '',
-            `"${(s.name || '').replace(/"/g, '""')}"`,
-            `"${(selectedCourse.className || '').replace(/"/g, '""')}"`,
-            s.totalClassesHeld > 0 ? String(s.overallAttendance) : '0',
-            s.totalIATestsTaken ? String(s.avgIA) : '0',
-          ]);
-          const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
-          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${selectedCourse.code}_${selectedCourse.className.replace(/\s+/g, '_')}_Report.csv`;
-          a.click();
-          URL.revokeObjectURL(url);
-          showToast(`Exported ${selectedCourse.code} subject report CSV`, 'success');
+        const ledgerRows = buildSubjectPerformanceLedger({
+          students: courseStudents,
+          attendanceRows: subjectAttRows,
+          iaRows,
+          assignmentRows: assignmentMarks,
+          config: ledgerConfig,
+        });
+
+        const filteredRows = filterSubjectPerformanceLedger(ledgerRows, reportFilter);
+        const conductedRows = ledgerRows.filter((r) => r.totalSessions > 0 && r.attendancePct !== null);
+        const avgAtt = conductedRows.length > 0
+          ? Number((conductedRows.reduce((acc, r) => acc + (r.attendancePct ?? 0), 0) / conductedRows.length).toFixed(1))
+          : null;
+        const shortageCount = ledgerRows.filter((r) => r.hasShortage).length;
+        const lowIaCount = ledgerRows.filter((r) => r.hasLowIa).length;
+        const isLoadingReport = isLoadingAttHistory || isLoadingIA || isLoadingAssign;
+
+        const filterLabels: Record<LedgerFilterType, string> = {
+          all: 'All Students',
+          shortage: 'Attendance Shortage',
+          low_ia: 'Low IA',
         };
 
         return (
           <div className="bg-white rounded-2xl border border-gray-200/80 p-4 sm:p-5 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
               <div>
-                <h4 className="text-sm font-black text-gray-900">Subject Performance & Reports — {selectedCourse.code}</h4>
-                <p className="text-xs text-gray-500">Live summary derived from enrolled roster and saved marks.</p>
+                <h4 className="text-sm font-black text-gray-900">
+                  Consolidated Performance & Shortage Ledger — {selectedCourse.code}
+                </h4>
+                <p className="text-xs text-gray-500">
+                  {selectedCourse.name} · {selectedCourse.className} · Thresholds enforced from subject configuration
+                </p>
               </div>
               <button
                 type="button"
-                onClick={handleExportSubjectCSV}
-                className="px-3.5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                disabled={filteredRows.length === 0}
+                onClick={() => {
+                  exportSubjectLedgerToExcel({
+                    rows: filteredRows,
+                    subjectCode: selectedCourse.code,
+                    subjectName: selectedCourse.name,
+                    classroomName: selectedCourse.className,
+                    filterLabel: filterLabels[reportFilter],
+                    config: ledgerConfig,
+                  });
+                  showToast(`Exported ${selectedCourse.code} ledger (.xlsx)`, 'success');
+                }}
+                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors self-start sm:self-auto cursor-pointer"
               >
-                <Download size={13} /> Export Subject CSV
+                <Download size={13} /> Export Filtered Excel (.xlsx)
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100">
-                <span className="text-[10px] font-bold text-gray-400 uppercase">Enrolled Students</span>
-                <p className="text-lg font-black text-gray-900 mt-0.5">{courseStudents.length}</p>
+            {/* Active Subject Configuration Strip */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-gray-600">
+              <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700">
+                Att Cutoff: {ledgerConfig.attendanceCutoffPct}%
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700">
+                IA Max: {ledgerConfig.iaMaxMarks}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700">
+                Asg Max: {ledgerConfig.assignmentMaxMarks}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-700">
+                Min Pass: {ledgerConfig.minPassPct}%
+              </span>
+            </div>
+
+            {/* Dynamic Summary Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70">
+                <p className="text-[11px] font-bold uppercase text-gray-500">Enrolled Students</p>
+                <p className="text-2xl font-black text-gray-900 mt-1">{ledgerRows.length}</p>
               </div>
-              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100">
-                <span className="text-[10px] font-bold text-gray-400 uppercase">Average Attendance</span>
-                <p className="text-lg font-black text-blue-700 mt-0.5">{avgAtt !== null ? `${avgAtt}%` : 'No sessions yet'}</p>
+              <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70">
+                <p className="text-[11px] font-bold uppercase text-gray-500">Subject Attendance Avg</p>
+                <p className="text-2xl font-black text-gray-900 mt-1">{avgAtt !== null ? `${avgAtt}%` : '—'}</p>
               </div>
-              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100">
-                <span className="text-[10px] font-bold text-gray-400 uppercase">Below {threshold}% Threshold</span>
-                <p className={`text-lg font-black mt-0.5 ${shortageCount > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                  {conducted.length > 0 ? shortageCount : 0}
+              <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70">
+                <p className="text-[11px] font-bold uppercase text-amber-700">
+                  Attendance Shortage (&lt;{ledgerConfig.attendanceCutoffPct}%)
                 </p>
+                <p className="text-2xl font-black text-amber-900 mt-1">{shortageCount}</p>
+              </div>
+              <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/70">
+                <p className="text-[11px] font-bold uppercase text-rose-700">
+                  Low IA (&lt;{ledgerConfig.minPassPct}%)
+                </p>
+                <p className="text-2xl font-black text-rose-900 mt-1">{lowIaCount}</p>
               </div>
             </div>
+
+            {/* Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {([
+                { id: 'all', label: `All Students (${ledgerRows.length})` },
+                { id: 'shortage', label: `Attendance Shortage (${shortageCount})` },
+                { id: 'low_ia', label: `Low IA (${lowIaCount})` },
+              ] as const).map((pill) => {
+                const active = reportFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setReportFilter(pill.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-black text-white'
+                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Student Performance & Shortage Table */}
+            {isLoadingReport ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-xs font-semibold text-gray-500">
+                <Loader2 size={15} className="animate-spin" /> Loading attendance, IA, and assignment records...
+              </div>
+            ) : filteredRows.length === 0 ? (
+              <div className="py-10 text-center text-xs font-semibold text-gray-500 border border-dashed border-gray-200 rounded-xl">
+                No students match the selected filter ({filterLabels[reportFilter]}).
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-gray-200 rounded-xl">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200 text-[11px] font-bold uppercase text-gray-500">
+                      <th className="py-2.5 px-3">Student</th>
+                      <th className="py-2.5 px-3">Attendance</th>
+                      <th className="py-2.5 px-3 text-center">IA-1 ({ledgerConfig.iaMaxMarks})</th>
+                      <th className="py-2.5 px-3 text-center">IA-2 ({ledgerConfig.iaMaxMarks})</th>
+                      <th className="py-2.5 px-3 text-center">IA Avg</th>
+                      <th className="py-2.5 px-3 text-center">Assignment ({ledgerConfig.assignmentMaxMarks})</th>
+                      <th className="py-2.5 px-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-xs">
+                    {filteredRows.map((row) => (
+                      <tr key={row.studentId} className="hover:bg-gray-50/60">
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-gray-900">{row.studentName}</div>
+                          <div className="text-[11px] font-mono text-gray-500">{row.usn}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {row.totalSessions > 0 && row.attendancePct !== null ? (
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-gray-800">
+                                {row.attended}/{row.totalSessions}
+                              </span>
+                              <span
+                                className={`font-bold ${
+                                  row.hasShortage ? 'text-amber-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                ({row.attendancePct}%)
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-gray-400 italic">No sessions</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold">
+                          {row.ia1 !== null ? (
+                            <span className="text-gray-900">{row.ia1}/{ledgerConfig.iaMaxMarks}</span>
+                          ) : (
+                            <span className="text-gray-400 italic">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold">
+                          {row.ia2 !== null ? (
+                            <span className="text-gray-900">{row.ia2}/{ledgerConfig.iaMaxMarks}</span>
+                          ) : (
+                            <span className="text-gray-400 italic">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold">
+                          {row.iaAvgPct !== null ? (
+                            <span className={row.hasLowIa ? 'text-rose-700' : 'text-gray-900'}>
+                              {row.iaAvgPct}%
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 italic font-normal">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold">
+                          {row.assignmentObtained !== null ? (
+                            <span className="text-gray-900">
+                              {row.assignmentObtained}/{ledgerConfig.assignmentMaxMarks}
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 italic font-normal">Pending</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                              row.status === 'Eligible'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : row.status === 'Shortage'
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         );
       })()}
+
+      {selectedCourse && (
+        <MarkClassAttendanceModal
+          isOpen={isAttWizardOpen}
+          onClose={() => setIsAttWizardOpen(false)}
+          courses={deduplicatedCourses}
+          selectedCourse={selectedCourse}
+          onSelectCourse={(course) => setSelectedCourse(course)}
+          students={students}
+          timetables={timetables}
+          isSupabaseConfigured={isSupabaseConfigured}
+          currentUserId={currentUserId}
+          showToast={showToast}
+          initialDate={attDate}
+          initialPeriod={attPeriod}
+          initialTimetableSlotId={attSlotId || null}
+          onSaved={async (records, meta) => {
+            setAttDate(meta.date);
+            setAttPeriod(meta.period);
+            setAttSlotId(meta.timetableSlotId || '');
+            if (records.length > 0) {
+              const nextMap: Record<string, boolean> = {};
+              for (const r of records) nextMap[r.student_id] = r.present;
+              setAttMap(nextMap);
+              if (!isSupabaseConfigured) {
+                const key = `${selectedCourse.classId}::${selectedCourse.subjectId}::${meta.date}::${meta.timetableSlotId || `p${meta.period}`}`;
+                setDemoAttSessions((prev) => ({
+                  ...prev,
+                  [key]: {
+                    period: meta.period,
+                    slotId: meta.timetableSlotId || undefined,
+                    timeRange:
+                      meta.startTime || meta.endTime
+                        ? formatSlotTimeRange(meta.startTime, meta.endTime)
+                        : undefined,
+                    map: nextMap,
+                  },
+                }));
+              }
+            }
+            await loadSubjectAttendanceHistory();
+            if (onDataSaved) await onDataSaved();
+          }}
+        />
+      )}
     </div>
   );
 };

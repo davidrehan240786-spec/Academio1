@@ -186,7 +186,7 @@ export const FilterToolbar: React.FC<FilterToolbarProps> = ({
       <div className="bg-white rounded-2xl border border-gray-200/80 px-3 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
         {/* Left: Optional Page Tabs */}
         {tabs && tabs.length > 0 ? (
-          <div className="flex items-center gap-1 bg-gray-100/80 p-1 rounded-xl overflow-x-auto max-w-full">
+          <div className="flex items-center gap-1 bg-gray-100/80 p-1 rounded-xl overflow-x-auto no-scrollbar max-w-full">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.key;
               return (

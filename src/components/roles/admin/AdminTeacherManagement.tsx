@@ -31,6 +31,7 @@ import { useApp } from '../../../context/AppContext';
 import { FilterToolbar } from '../../ui/FilterToolbar';
 import { UserAvatar } from '../../ui/UserAvatar';
 import { DepartmentSelectField } from '../../common/DepartmentSelectField';
+import { BulkFacultyImportModal } from '../../common/BulkFacultyImportModal';
 import {
   DEPARTMENTS,
   doesDepartmentMatch,
@@ -92,10 +93,7 @@ export const AdminTeacherManagement: React.FC = () => {
     classTeachers,
     classes,
     departments,
-    subjects,
     allSubjectAllocations,
-    adminAssignSubjectTeacher,
-    adminRemoveSubjectTeacher,
     addUserAccount,
     updateUserAccount,
     toggleUserStatus,
@@ -106,7 +104,6 @@ export const AdminTeacherManagement: React.FC = () => {
     removeClassTeacherAssignment,
     showToast,
     addAuditLog,
-    bulkImportFaculty,
   } = useApp();
 
   // Local state for tabs, search, and filters
@@ -118,10 +115,6 @@ export const AdminTeacherManagement: React.FC = () => {
 
   // Bulk Import State
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
-  const [bulkImportText, setBulkImportText] = useState('');
-  const [bulkParsedRows, setBulkParsedRows] = useState<any[]>([]);
-  const [bulkErrors, setBulkErrors] = useState<string[]>([]);
-  const [isBulkImporting, setIsBulkImporting] = useState(false);
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -129,6 +122,8 @@ export const AdminTeacherManagement: React.FC = () => {
   const [roleChangeTeacher, setRoleChangeTeacher] = useState<UnifiedTeacher | null>(null);
   const [statusConfirmTeacher, setStatusConfirmTeacher] = useState<UnifiedTeacher | null>(null);
   const [isProvisioning, setIsProvisioning] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [isSavingStatus, setIsSavingStatus] = useState(false);
   const [isIdentifierEdited, setIsIdentifierEdited] = useState(false);
   const [copiedTempPassword, setCopiedTempPassword] = useState(false);
 
@@ -140,7 +135,6 @@ export const AdminTeacherManagement: React.FC = () => {
     department: 'Computer Science & Engineering (CSE)',
     role: 'teacher' as 'teacher' | 'class_teacher',
     assignedClassId: '',
-    selectedSubjectIds: [] as string[],
     password: '',
   });
 
@@ -159,7 +153,6 @@ export const AdminTeacherManagement: React.FC = () => {
   // Role Change Form
   const [newRoleSelection, setNewRoleSelection] = useState<'teacher' | 'class_teacher'>('teacher');
   const [roleAssignedClassId, setRoleAssignedClassId] = useState('');
-  const [roleSelectedSubjectIds, setRoleSelectedSubjectIds] = useState<string[]>([]);
   const [isRoleSaving, setIsRoleSaving] = useState(false);
 
   // Combine userAccounts (teachers) with subjectTeachers & classTeachers details
@@ -287,60 +280,6 @@ export const AdminTeacherManagement: React.FC = () => {
     [classes]
   );
 
-  const handleParseBulkCSV = (text: string) => {
-    setBulkImportText(text);
-    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length === 0) {
-      setBulkParsedRows([]);
-      setBulkErrors([]);
-      return;
-    }
-    const rows: any[] = [];
-    const errors: string[] = [];
-    const startIndex = lines[0].toLowerCase().includes('email') || lines[0].toLowerCase().includes('name') ? 1 : 0;
-
-    for (let i = startIndex; i < lines.length; i++) {
-      const parts = lines[i].split(',').map((p) => p.trim().replace(/^["']|["']$/g, ''));
-      if (parts.length < 2) continue;
-      const [name, email, identifier, department, role, phone] = parts;
-      const isValidName = Boolean(name && name.length >= 2);
-      const isValidEmail = Boolean(email && email.includes('@'));
-      if (!isValidName || !isValidEmail) {
-        errors.push(`Row ${i + 1}: Missing name or valid email (${lines[i]})`);
-      }
-      rows.push({
-        name: name || '',
-        email: email || '',
-        identifier: identifier || '',
-        department: department || 'Computer Science & Engineering',
-        role: role?.toLowerCase().includes('class') ? 'class_teacher' : 'teacher',
-        phone: phone || '+91 98450 00000',
-        isValid: Boolean(isValidName && isValidEmail),
-      });
-    }
-    setBulkParsedRows(rows);
-    setBulkErrors(errors);
-  };
-
-  const handleExecuteBulkImport = async () => {
-    const validRows = bulkParsedRows.filter((r) => r.isValid);
-    if (validRows.length === 0) {
-      showToast('No valid rows found to import', 'error');
-      return;
-    }
-    setIsBulkImporting(true);
-    try {
-      const res = await bulkImportFaculty(validRows);
-      if (res.imported > 0) {
-        setIsBulkImportOpen(false);
-        setBulkImportText('');
-        setBulkParsedRows([]);
-      }
-    } finally {
-      setIsBulkImporting(false);
-    }
-  };
-
   // Filtered teachers
   const filteredTeachers = useMemo(() => {
     return allTeachers.filter((t) => {
@@ -409,7 +348,6 @@ export const AdminTeacherManagement: React.FC = () => {
       department: defaultDept,
       role: 'teacher',
       assignedClassId: '',
-      selectedSubjectIds: [],
       password: generateStrongTempPassword(),
     });
     setIsAddModalOpen(true);
@@ -460,37 +398,30 @@ export const AdminTeacherManagement: React.FC = () => {
           phone: '',
           identifier: trimmedIdentifier,
           collegeId: 'col-1',
-          collegeName: 'Jain College of Engineering and Technology, Hubli',
+          collegeName: 'Institution',
           department: trimmedDepartment,
           assignedClass: assignedCls ? assignedCls.name : 'Unassigned',
           assignedClassId: assignedCls ? assignedCls.id : '',
           totalStudents: assignedCls ? assignedCls.totalStudents : 0,
           status: 'active',
           password: addForm.password,
-          subjectIds: addForm.selectedSubjectIds,
         });
         ok = result === true;
         if (ok && assignedCls && !isSupabaseConfigured) {
           assignClassTeacherToClass(`ct-${Date.now()}`, assignedCls.id);
         }
       } else {
-        const selectedSubs = subjects.filter((s) => addForm.selectedSubjectIds.includes(s.id));
         const result = await addSubjectTeacher({
           name: trimmedName,
           email: trimmedEmail,
           phone: '',
           identifier: trimmedIdentifier,
           collegeId: 'col-1',
-          collegeName: 'Jain College of Engineering and Technology, Hubli',
+          collegeName: 'Institution',
           department: trimmedDepartment,
           status: 'active',
           password: addForm.password,
-          assignedSubjects: selectedSubs.map((s) => ({
-            code: s.code,
-            name: s.name,
-            classId: 'cls-1',
-            className: '5th Sem CSE-A'
-          })),
+          assignedSubjects: [],
         });
         ok = result === true;
       }
@@ -519,86 +450,62 @@ export const AdminTeacherManagement: React.FC = () => {
     });
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingTeacher) return;
+    if (!editingTeacher || isSavingEdit) return;
 
-    // Update corresponding userAccount if found
-    if (editingTeacher.userAccountId) {
-      const matchedUser = userAccounts.find((u) => u.id === editingTeacher.userAccountId);
-      if (matchedUser) {
-        const assignedCls = classes.find((c) => c.id === editForm.assignedClassId);
-        updateUserAccount({
-          ...matchedUser,
-          name: editForm.name,
-          email: editForm.email,
-          identifier: editForm.identifier,
-          phone: editForm.phone,
-          department: editForm.department,
-          status: editForm.status,
-          assignedClass: assignedCls?.name,
-          assignedClassId: editForm.assignedClassId
-        });
+    setIsSavingEdit(true);
+    try {
+      // Update corresponding userAccount if found
+      if (editingTeacher.userAccountId) {
+        const matchedUser = userAccounts.find((u) => u.id === editingTeacher.userAccountId);
+        if (matchedUser) {
+          const assignedCls = classes.find((c) => c.id === editForm.assignedClassId);
+          const ok = await updateUserAccount({
+            ...matchedUser,
+            name: editForm.name,
+            email: editForm.email,
+            identifier: editForm.identifier,
+            phone: editForm.phone,
+            department: editForm.department,
+            status: editForm.status,
+            assignedClass: assignedCls?.name,
+            assignedClassId: editForm.assignedClassId
+          });
+          if (!ok) return;
+        }
       }
-    }
 
-    // If Class Teacher, update classroom assignment if changed
-    if (editingTeacher.role === 'class_teacher' && editForm.assignedClassId) {
-      assignClassTeacherToClass(editingTeacher.id, editForm.assignedClassId);
-    }
+      // If Class Teacher, update classroom assignment if changed
+      if (editingTeacher.role === 'class_teacher' && editForm.assignedClassId) {
+        await assignClassTeacherToClass(editingTeacher.id, editForm.assignedClassId);
+      }
 
-    addAuditLog('Teacher Profile Updated', `${editForm.name} (${editForm.identifier})`, `Admin updated teacher details and assignment.`, 'info');
-    showToast(`Updated profile for ${editForm.name}`, 'success');
-    setEditingTeacher(null);
+      addAuditLog('Teacher Profile Updated', `${editForm.name} (${editForm.identifier})`, `Admin updated teacher details and assignment.`, 'info');
+      showToast(`Updated profile for ${editForm.name}`, 'success');
+      setEditingTeacher(null);
+    } finally {
+      setIsSavingEdit(false);
+    }
   };
 
   const handleOpenRoleChange = (teacher: UnifiedTeacher, preferredClassId?: string) => {
     setRoleChangeTeacher(teacher);
     setNewRoleSelection(teacher.role);
-    const teacherAllocs = allSubjectAllocations.filter(
-      (a) => a.teacherId === teacher.id || (teacher.userAccountId && a.teacherId === teacher.userAccountId)
-    );
-    const initialClassId = preferredClassId || teacher.assignedClassId || teacherAllocs[0]?.classroomId || '';
+    const initialClassId = preferredClassId || teacher.assignedClassId || '';
     setRoleAssignedClassId(initialClassId);
-    const scopedAllocs = initialClassId
-      ? teacherAllocs.filter((a) => a.classroomId === initialClassId)
-      : teacherAllocs;
-    const existingSubIds = Array.from(
-      new Set([
-        ...scopedAllocs.map((a) => a.subjectId),
-        ...subjects
-          .filter((s) =>
-            teacher.assignedSubjects?.some(
-              (as) =>
-                as.code.toUpperCase() === s.code.toUpperCase() &&
-                (!initialClassId || !as.classId || as.classId === initialClassId)
-            )
-          )
-          .map((s) => s.id),
-      ])
-    );
-    setRoleSelectedSubjectIds(existingSubIds);
   };
 
   const handleConfirmRoleChange = async () => {
     if (!roleChangeTeacher) return;
 
     const teacherUuid = roleChangeTeacher.userAccountId || roleChangeTeacher.id;
-    const teacherAllocs = allSubjectAllocations.filter(
-      (a) => a.teacherId === roleChangeTeacher.id || (roleChangeTeacher.userAccountId && a.teacherId === roleChangeTeacher.userAccountId)
-    );
-    const targetClassroomId =
-      roleAssignedClassId || roleChangeTeacher.assignedClassId || teacherAllocs[0]?.classroomId || classes[0]?.id || '';
-
-    if (roleSelectedSubjectIds.length > 0 && !targetClassroomId) {
-      showToast('Please select or create a classroom before assigning subjects.', 'error');
-      return;
-    }
 
     setIsRoleSaving(true);
     try {
       if (roleChangeTeacher.userAccountId && newRoleSelection !== roleChangeTeacher.role) {
-        await changeUserRole(roleChangeTeacher.userAccountId, newRoleSelection);
+        const roleOk = await changeUserRole(roleChangeTeacher.userAccountId, newRoleSelection);
+        if (!roleOk) return;
       }
 
       if (newRoleSelection === 'class_teacher') {
@@ -611,44 +518,14 @@ export const AdminTeacherManagement: React.FC = () => {
         await removeClassTeacherAssignment(teacherUuid, roleChangeTeacher.assignedClassId);
       }
 
-      let hasAssignmentError = false;
-      if (targetClassroomId) {
-        const existingAllocForTeacher = teacherAllocs.filter(
-          (a) => a.classroomId === targetClassroomId
-        );
-        const existingIds = new Set(existingAllocForTeacher.map((a) => a.subjectId));
-        const selectedSet = new Set(roleSelectedSubjectIds);
-
-        for (const alloc of existingAllocForTeacher) {
-          if (!selectedSet.has(alloc.subjectId)) {
-            const remRes = await adminRemoveSubjectTeacher(targetClassroomId, alloc.subjectId, teacherUuid);
-            if (!remRes.success) {
-              hasAssignmentError = true;
-            }
-          }
-        }
-        for (const subId of roleSelectedSubjectIds) {
-          if (!existingIds.has(subId)) {
-            const assignRes = await adminAssignSubjectTeacher(targetClassroomId, subId, teacherUuid);
-            if (!assignRes.success) {
-              hasAssignmentError = true;
-            }
-          }
-        }
-      }
-
-      if (hasAssignmentError) {
-        return;
-      }
-
       addAuditLog(
         'Faculty Role Reassigned',
         `${roleChangeTeacher.name}`,
-        `Updated role (${newRoleSelection === 'class_teacher' ? 'Class Teacher' : 'Subject Teacher'}) and assignments.`,
+        `Updated role (${newRoleSelection === 'class_teacher' ? 'Class Teacher' : 'Subject Teacher'}) and coordinator assignment.`,
         'success'
       );
       showToast(
-        `${roleChangeTeacher.name} role & assignments updated`,
+        `${roleChangeTeacher.name} role updated`,
         'success'
       );
       setRoleChangeTeacher(null);
@@ -657,55 +534,56 @@ export const AdminTeacherManagement: React.FC = () => {
     }
   };
 
-  const handleConfirmStatusToggle = () => {
-    if (!statusConfirmTeacher) return;
+  const handleConfirmStatusToggle = async () => {
+    if (!statusConfirmTeacher || isSavingStatus) return;
 
-    if (statusConfirmTeacher.userAccountId) {
-      toggleUserStatus(statusConfirmTeacher.userAccountId);
-    } else {
-      // Direct toggle
-      const newStatus = statusConfirmTeacher.status === 'active' ? 'inactive' : 'active';
-      showToast(`${statusConfirmTeacher.name} status updated to ${newStatus.toUpperCase()}`, 'info');
-      addAuditLog(
-        newStatus === 'active' ? 'Account Activated' : 'Account Deactivated',
-        statusConfirmTeacher.name,
-        `Admin switched status to ${newStatus}.`
-      );
+    setIsSavingStatus(true);
+    try {
+      if (statusConfirmTeacher.userAccountId) {
+        const ok = await toggleUserStatus(statusConfirmTeacher.userAccountId);
+        if (!ok) return;
+      } else {
+        const newStatus = statusConfirmTeacher.status === 'active' ? 'inactive' : 'active';
+        showToast(`${statusConfirmTeacher.name} status updated to ${newStatus.toUpperCase()}`, 'info');
+        addAuditLog(
+          newStatus === 'active' ? 'Account Activated' : 'Account Deactivated',
+          statusConfirmTeacher.name,
+          `Admin switched status to ${newStatus}.`
+        );
+      }
+      setStatusConfirmTeacher(null);
+    } finally {
+      setIsSavingStatus(false);
     }
-    setStatusConfirmTeacher(null);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* 1. Header & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">Teacher Management</h2>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+            <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">Teacher Management</h2>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
               Admin Console
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
-            onClick={() => {
-              setBulkImportText('');
-              setBulkParsedRows([]);
-              setBulkErrors([]);
-              setIsBulkImportOpen(true);
-            }}
-            className="border border-gray-300 hover:bg-gray-50 text-gray-800 px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all"
+            type="button"
+            onClick={() => setIsBulkImportOpen(true)}
+            className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Upload size={14} />
-            <span>Bulk Import Faculty</span>
+            <Upload size={14} className="text-slate-500" />
+            <span>Import Excel</span>
           </button>
           <button
             onClick={handleOpenAddModal}
-            className="bg-black hover:bg-gray-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition-all"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <UserPlus size={15} />
+            <UserPlus size={14} />
             <span>Add Teacher Account</span>
           </button>
         </div>
@@ -772,14 +650,14 @@ export const AdminTeacherManagement: React.FC = () => {
       />
 
       {/* 3. Teachers Directory Table */}
-      <div className="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         {filteredTeachers.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-gray-100 text-gray-400 flex items-center justify-center mx-auto mb-3">
-              <Users size={24} />
+          <div className="p-10 text-center">
+            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+              <Users size={20} />
             </div>
-            <h4 className="text-sm font-bold text-gray-900">No teachers found</h4>
-            <p className="text-xs text-gray-500 mt-1 max-w-xs mx-auto">
+            <h4 className="text-sm font-semibold text-slate-900">No teachers found</h4>
+            <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
               No faculty member matches your current search or filter parameters. Try clearing filters or creating a new teacher account.
             </p>
             <button
@@ -789,7 +667,7 @@ export const AdminTeacherManagement: React.FC = () => {
                 setStatusFilter('all');
                 setActiveTab('all');
               }}
-              className="mt-4 px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold transition-colors"
+              className="mt-4 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium transition-colors cursor-pointer"
             >
               Clear All Filters
             </button>
@@ -881,7 +759,7 @@ export const AdminTeacherManagement: React.FC = () => {
                   </button>
                   <button
                     onClick={() => handleOpenEdit(teacher)}
-                    className="px-3 py-1.5 rounded-lg bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1 transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <Edit2 size={13} /> Edit
                   </button>
@@ -918,7 +796,9 @@ export const AdminTeacherManagement: React.FC = () => {
                           <p className="font-bold text-gray-900 truncate">{teacher.name}</p>
                           <p className="flex items-center gap-1 text-[11px] text-gray-500 truncate mt-0.5">
                             <Mail size={11} className="text-gray-400 shrink-0" />
-                            <span className="truncate">{teacher.email}</span>
+                            <a href={`mailto:${teacher.email}`} className="truncate hover:text-blue-600 hover:underline">
+                              {teacher.email}
+                            </a>
                           </p>
                         </div>
                       </div>
@@ -1070,7 +950,7 @@ export const AdminTeacherManagement: React.FC = () => {
                   <input
                     type="email"
                     required
-                    placeholder="e.g. ramesh.rao@jcet.edu.in"
+                    placeholder="e.g. faculty@institution.edu"
                     value={addForm.email}
                     onChange={(e) => setAddForm({ ...addForm, email: e.target.value })}
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
@@ -1162,47 +1042,9 @@ export const AdminTeacherManagement: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold text-gray-700">
-                    Assign Subjects ({addForm.role === 'class_teacher' ? 'Optional Multi-select' : 'Multi-select'})
-                  </label>
-                  <span className="text-[10px] font-semibold text-gray-500">
-                    {addForm.selectedSubjectIds.length} selected
-                  </span>
-                </div>
-                <div className="max-h-36 overflow-y-auto p-2 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
-                  {subjects.length === 0 ? (
-                    <p className="text-[11px] text-gray-400 italic p-1">No subjects registered in curriculum.</p>
-                  ) : (
-                    subjects.map((s) => {
-                      const checked = addForm.selectedSubjectIds.includes(s.id);
-                      return (
-                        <label
-                          key={s.id}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                            checked ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'hover:bg-white text-gray-700'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              const next = checked
-                                ? addForm.selectedSubjectIds.filter((id) => id !== s.id)
-                                : [...addForm.selectedSubjectIds, s.id];
-                              setAddForm({ ...addForm, selectedSubjectIds: next });
-                            }}
-                            className="rounded border-gray-300 text-black focus:ring-black"
-                          />
-                          <span className="font-mono text-[11px] font-bold">{s.code}</span>
-                          <span className="truncate">{s.name}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2">
+                Subject-to-teacher allocations are managed in <span className="font-bold text-gray-800">Classroom Allotments</span>.
+              </p>
 
               {/* Auto-Generated Temporary Password */}
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
@@ -1231,7 +1073,7 @@ export const AdminTeacherManagement: React.FC = () => {
                         showToast('Could not access clipboard; please copy manually', 'warning');
                       }
                     }}
-                    className="px-3 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-[11px] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                    className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                   >
                     {copiedTempPassword ? <Check size={13} /> : <Copy size={13} />}
                     <span>{copiedTempPassword ? 'Copied' : 'Copy'}</span>
@@ -1264,7 +1106,7 @@ export const AdminTeacherManagement: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isProvisioning}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs disabled:opacity-50 flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                 >
                   {isProvisioning ? 'Provisioning...' : 'Create Teacher Account'}
                 </button>
@@ -1393,9 +1235,10 @@ export const AdminTeacherManagement: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all shadow-xs"
+                  disabled={isSavingEdit}
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  Save Changes
+                  {isSavingEdit ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>
@@ -1487,48 +1330,9 @@ export const AdminTeacherManagement: React.FC = () => {
                 </div>
               )}
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold text-gray-700">
-                    Assign Subjects ({newRoleSelection === 'class_teacher' ? 'Optional Multi-select' : 'Multi-select'})
-                  </label>
-                  <span className="text-[10px] font-semibold text-gray-500">
-                    {roleSelectedSubjectIds.length} selected
-                  </span>
-                </div>
-                <div className="max-h-36 overflow-y-auto p-2 rounded-xl bg-gray-50 border border-gray-200 space-y-1">
-                  {subjects.length === 0 ? (
-                    <p className="text-[11px] text-gray-400 italic p-1">No subjects registered in curriculum.</p>
-                  ) : (
-                    subjects.map((s) => {
-                      const checked = roleSelectedSubjectIds.includes(s.id);
-                      return (
-                        <label
-                          key={s.id}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                            checked ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'hover:bg-white text-gray-700'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              setRoleSelectedSubjectIds((prev) =>
-                                prev.includes(s.id)
-                                  ? prev.filter((id) => id !== s.id)
-                                  : [...prev, s.id]
-                              );
-                            }}
-                            className="rounded border-gray-300 text-black focus:ring-black"
-                          />
-                          <span className="font-mono text-[11px] font-bold">{s.code}</span>
-                          <span className="truncate">{s.name}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2">
+                Subject-to-teacher allocations are managed in <span className="font-bold text-gray-800">Classroom Allotments</span>.
+              </p>
 
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
                 <button
@@ -1542,9 +1346,9 @@ export const AdminTeacherManagement: React.FC = () => {
                   type="button"
                   disabled={isRoleSaving}
                   onClick={handleConfirmRoleChange}
-                  className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors disabled:opacity-50 cursor-pointer"
                 >
-                  {isRoleSaving ? 'Saving...' : 'Save Role & Assignments'}
+                  {isRoleSaving ? 'Saving...' : 'Save Role'}
                 </button>
               </div>
             </div>
@@ -1579,174 +1383,29 @@ export const AdminTeacherManagement: React.FC = () => {
                 Cancel
               </button>
               <button
+                type="button"
+                disabled={isSavingStatus}
                 onClick={handleConfirmStatusToggle}
-                className={`px-4 py-2 rounded-xl font-bold text-white transition-all shadow-xs ${
+                className={`px-4 py-2 rounded-xl font-bold text-white transition-all shadow-xs disabled:opacity-50 ${
                   statusConfirmTeacher.status === 'active'
                     ? 'bg-rose-600 hover:bg-rose-700'
                     : 'bg-emerald-600 hover:bg-emerald-700'
                 }`}
               >
-                Yes, {statusConfirmTeacher.status === 'active' ? 'Deactivate' : 'Activate'}
+                {isSavingStatus
+                  ? 'Updating...'
+                  : `Yes, ${statusConfirmTeacher.status === 'active' ? 'Deactivate' : 'Activate'}`}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 5. Bulk Faculty Import Modal */}
-      {isBulkImportOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="bg-white w-full max-w-2xl rounded-3xl p-6 shadow-2xl border border-gray-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
-                  <Upload size={16} />
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-gray-900">Bulk Import Faculty (CSV / Excel)</h3>
-                  <p className="text-[10px] text-gray-400">Add multiple teaching faculty & coordinators in a single step</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsBulkImportOpen(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-black hover:bg-gray-100"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="space-y-4 text-xs">
-              <div className="p-3 bg-purple-50/60 rounded-2xl border border-purple-100 text-purple-950 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold flex items-center gap-1.5">
-                    <FileText size={13} className="text-purple-700" /> Expected CSV Format:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const template = `name,email,identifier,department,role,phone\nDr. Sneha Reddy,sneha.reddy@college.edu.in,FAC-088,Computer Science & Engineering,teacher,+91 98450 12345\nProf. Anand Joshi,anand.joshi@college.edu.in,FAC-089,Computer Science & Engineering,class_teacher,+91 98450 23456`;
-                      handleParseBulkCSV(template);
-                    }}
-                    className="text-[10px] text-purple-700 font-bold hover:underline flex items-center gap-1"
-                  >
-                    <Download size={11} /> Load Sample Template
-                  </button>
-                </div>
-                <code className="block bg-white/80 p-2 rounded-xl text-[10.5px] font-mono text-purple-900 overflow-x-auto">
-                  name, email, identifier, department, role (teacher / class_teacher), phone
-                </code>
-              </div>
-
-              <div>
-                <label className="font-bold text-gray-700 block mb-1">
-                  Paste Faculty CSV Content:
-                </label>
-                <textarea
-                  rows={6}
-                  value={bulkImportText}
-                  onChange={(e) => handleParseBulkCSV(e.target.value)}
-                  placeholder="Dr. Sneha Reddy, sneha.reddy@college.edu.in, FAC-088, Computer Science & Engineering, teacher, +91 98450 12345&#10;Prof. Anand Joshi, anand.joshi@college.edu.in, FAC-089, Computer Science & Engineering, class_teacher, +91 98450 23456"
-                  className="w-full p-3 font-mono text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:outline-none focus:bg-white resize-y"
-                />
-              </div>
-
-              <div className="flex items-center gap-3">
-                <label className="cursor-pointer px-3 py-1.5 rounded-xl border border-gray-300 hover:bg-gray-50 text-gray-700 font-bold text-xs flex items-center gap-1.5">
-                  <Upload size={13} />
-                  <span>Choose .CSV File</span>
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const reader = new FileReader();
-                        reader.onload = (evt) => {
-                          const text = evt.target?.result as string;
-                          if (text) handleParseBulkCSV(text);
-                        };
-                        reader.readAsText(file);
-                      }
-                    }}
-                  />
-                </label>
-                {bulkParsedRows.length > 0 && (
-                  <span className="text-gray-500 font-medium">
-                    Parsed <strong className="text-gray-900">{bulkParsedRows.length}</strong> rows (
-                    <span className="text-emerald-700 font-bold">{bulkParsedRows.filter(r => r.isValid).length} valid</span>)
-                  </span>
-                )}
-              </div>
-
-              {bulkParsedRows.length > 0 && (
-                <div className="border border-gray-200 rounded-2xl overflow-hidden max-h-48 overflow-y-auto">
-                  <table className="w-full text-left text-[11px]">
-                    <thead className="bg-gray-100 text-gray-600 font-bold sticky top-0">
-                      <tr>
-                        <th className="py-2 px-3">Name</th>
-                        <th className="py-2 px-3">Email & ID</th>
-                        <th className="py-2 px-3">Dept & Role</th>
-                        <th className="py-2 px-3 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {bulkParsedRows.map((r, idx) => (
-                        <tr key={idx} className={r.isValid ? 'hover:bg-gray-50' : 'bg-rose-50/50'}>
-                          <td className="py-2 px-3 font-bold text-gray-900">{r.name}</td>
-                          <td className="py-2 px-3 text-gray-600">{r.email} ({r.identifier || 'Auto'})</td>
-                          <td className="py-2 px-3">{r.department} • {r.role}</td>
-                          <td className="py-2 px-3 text-right">
-                            {r.isValid ? (
-                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                                Ready
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">
-                                Invalid
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {bulkErrors.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
-                  <span className="font-bold flex items-center gap-1"><AlertTriangle size={12} /> Warnings:</span>
-                  <ul className="list-disc pl-4 space-y-0.5">
-                    {bulkErrors.slice(0, 3).map((err, i) => (
-                      <li key={i}>{err}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsBulkImportOpen(false)}
-                  className="px-4 py-2 rounded-xl text-gray-600 font-bold hover:bg-gray-100 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExecuteBulkImport}
-                  disabled={isBulkImporting || bulkParsedRows.filter(r => r.isValid).length === 0}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold transition-all disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
-                >
-                  {isBulkImporting && <RefreshCw size={13} className="animate-spin" />}
-                  <span>Import {bulkParsedRows.filter(r => r.isValid).length} Faculty Accounts</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 5. Bulk Faculty Import Modal (Excel Only) */}
+      <BulkFacultyImportModal
+        isOpen={isBulkImportOpen}
+        onClose={() => setIsBulkImportOpen(false)}
+      />
     </div>
   );
 };

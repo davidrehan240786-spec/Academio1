@@ -27,7 +27,7 @@ interface ClassroomTimetableModalProps {
   classroom: ClassSection;
   timetables: TimetableEntry[];
   subjects: Subject[];
-  facultyList: TimetableFacultyOption[];
+  facultyList?: TimetableFacultyOption[];
   allocations?: ClassroomSubjectAllocation[];
   teachingRequests?: TeachingAssignmentRequest[];
   onUpsertPeriod: (
@@ -45,7 +45,6 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
   classroom,
   timetables,
   subjects,
-  facultyList,
   allocations = [],
   teachingRequests = [],
   onUpsertPeriod,
@@ -62,11 +61,36 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
     dayOfWeek: initialDay as (typeof WEEKDAYS)[number],
     periodNumber: 1,
     subjectId: '',
-    teacherId: '',
     startTime: '09:00',
     endTime: '10:00',
     roomNumber: classroom.roomNumber || 'Room-A',
   });
+
+  const resolveAcceptedFaculty = (subjectId: string) => {
+    if (!subjectId) {
+      return { status: 'unassigned' as const, matches: [] as ClassroomSubjectAllocation[], teacherId: undefined, teacherName: 'Unassigned' };
+    }
+    const matches = allocations.filter(
+      (a) => a.classroomId === classroom.id && a.subjectId === subjectId && a.status === 'accepted'
+    );
+    if (matches.length > 1) {
+      return {
+        status: 'conflict' as const,
+        matches,
+        teacherId: undefined,
+        teacherName: `Conflict (${matches.map((m) => m.teacherName).join(', ')})`,
+      };
+    }
+    if (matches.length === 1) {
+      return {
+        status: 'assigned' as const,
+        matches,
+        teacherId: matches[0].teacherId,
+        teacherName: matches[0].teacherName || 'Assigned Faculty',
+      };
+    }
+    return { status: 'unassigned' as const, matches: [] as ClassroomSubjectAllocation[], teacherId: undefined, teacherName: 'Unassigned' };
+  };
 
   // All available subjects belonging to the classroom's college, deduplicated by subject.id
   const collegeSubjects = useMemo(() => {
@@ -99,6 +123,7 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
   );
 
   const selectedSub = collegeSubjects.find((s) => s.id === periodForm.subjectId);
+  const resolvedPeriodFaculty = resolveAcceptedFaculty(periodForm.subjectId);
 
   const handleOpenAdd = () => {
     setIsEditingPeriod(false);
@@ -106,7 +131,6 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
       dayOfWeek: dayFilter,
       periodNumber: daySlots.length > 0 ? Math.min(8, Math.max(...daySlots.map((s) => s.periodNumber)) + 1) : 1,
       subjectId: '',
-      teacherId: '',
       startTime: '09:00',
       endTime: '10:00',
       roomNumber: classroom.roomNumber || 'Room-A',
@@ -120,7 +144,6 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
       dayOfWeek: slot.dayOfWeek,
       periodNumber: slot.periodNumber,
       subjectId: slot.subjectId,
-      teacherId: slot.teacherId || '',
       startTime: slot.startTime,
       endTime: slot.endTime,
       roomNumber: slot.roomNumber || classroom.roomNumber || 'Room-A',
@@ -135,12 +158,17 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
       return;
     }
 
+    const resolved = resolveAcceptedFaculty(periodForm.subjectId);
+    if (resolved.status === 'conflict') {
+      onValidationError(
+        `Multiple accepted teachers exist for this subject (${resolved.matches.map((m) => m.teacherName).join(', ')}). Resolve the allocation conflict in Classroom Allotments first.`
+      );
+      return;
+    }
+
     setIsSavingPeriod(true);
     try {
       const sub = subjects.find((s) => s.id === periodForm.subjectId);
-      const tch = periodForm.teacherId
-        ? facultyList.find((t) => t.id === periodForm.teacherId)
-        : undefined;
 
       const saveRes = await onUpsertPeriod({
         classroomId: classroom.id,
@@ -149,8 +177,8 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
         subjectId: periodForm.subjectId,
         subjectCode: sub?.code || 'COURSE',
         subjectName: sub?.name || 'Course',
-        teacherId: periodForm.teacherId || undefined,
-        teacherName: periodForm.teacherId ? tch?.name || 'Assigned Faculty' : 'Unassigned',
+        teacherId: resolved.teacherId,
+        teacherName: resolved.teacherName,
         startTime: periodForm.startTime,
         endTime: periodForm.endTime,
         roomNumber: periodForm.roomNumber,
@@ -202,7 +230,7 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
           </div>
 
           {/* Monday–Saturday Tabs */}
-          <div className="flex items-center gap-1.5 py-3 border-b border-gray-100 overflow-x-auto">
+          <div className="flex flex-nowrap items-center gap-2 py-3 border-b border-gray-100 overflow-x-auto no-scrollbar whitespace-nowrap">
             {WEEKDAYS.map((day) => {
               const count = timetables.filter(
                 (t) => t.classroomId === classroom.id && t.dayOfWeek === day
@@ -212,10 +240,10 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
                   key={day}
                   type="button"
                   onClick={() => setDayFilter(day)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 ${
+                  className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                     dayFilter === day
-                      ? 'bg-indigo-600 text-white shadow-2xs'
-                      : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                   }`}
                 >
                   {day} ({count})
@@ -281,48 +309,46 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-gray-400 font-semibold">Faculty:</span>
                           {(() => {
-                            if (!slot.teacherId) {
-                              return <span className="font-bold text-amber-700 italic">Unassigned</span>;
+                            const resolved = resolveAcceptedFaculty(slot.subjectId);
+                            if (resolved.status === 'conflict') {
+                              return (
+                                <span className="flex items-center gap-1.5">
+                                  <span className="font-bold text-rose-700 truncate max-w-[140px]" title={resolved.teacherName}>
+                                    {resolved.matches.map((m) => m.teacherName).join(' / ')}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border bg-rose-50 text-rose-700 border-rose-200">
+                                    Conflict
+                                  </span>
+                                </span>
+                              );
                             }
-                            const isAccepted = allocations.some(
-                              (a) =>
-                                a.classroomId === classroom.id &&
-                                a.subjectId === slot.subjectId &&
-                                a.teacherId === slot.teacherId
-                            );
-                            const matchingReq = teachingRequests.find(
+                            if (resolved.status === 'assigned') {
+                              return (
+                                <span className="flex items-center gap-1.5">
+                                  <span className="font-bold text-gray-800">{resolved.teacherName}</span>
+                                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                    Accepted
+                                  </span>
+                                </span>
+                              );
+                            }
+                            const pendingReq = teachingRequests.find(
                               (r) =>
                                 r.classroomId === classroom.id &&
                                 r.subjectId === slot.subjectId &&
-                                r.teacherId === slot.teacherId
+                                r.status === 'pending'
                             );
-                            const st = isAccepted ? 'accepted' : matchingReq?.status || 'unassigned';
-                            const badgeCls =
-                              st === 'accepted'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : st === 'rejected' || st === 'cancelled'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : st === 'pending'
-                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                    : 'bg-slate-100 text-slate-600 border-slate-200';
-                            const badgeText =
-                              st === 'accepted'
-                                ? 'Accepted'
-                                : st === 'rejected'
-                                  ? 'Rejected'
-                                  : st === 'cancelled'
-                                    ? 'Cancelled'
-                                    : st === 'pending'
-                                      ? 'Pending'
-                                      : 'Unassigned';
-                            return (
-                              <span className="flex items-center gap-1.5">
-                                <span className="font-bold text-gray-800">{slot.teacherName || 'Assigned Faculty'}</span>
-                                <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border ${badgeCls}`}>
-                                  {badgeText}
+                            if (pendingReq) {
+                              return (
+                                <span className="flex items-center gap-1.5">
+                                  <span className="font-bold text-amber-700 italic">Unassigned</span>
+                                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold border bg-amber-50 text-amber-700 border-amber-200">
+                                    Pending
+                                  </span>
                                 </span>
-                              </span>
-                            );
+                              );
+                            }
+                            return <span className="font-bold text-amber-700 italic">Unassigned</span>;
                           })()}
                         </div>
                       <div className="flex items-center justify-between">
@@ -427,19 +453,25 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold text-gray-700 mb-0.5">Faculty (Optional)</label>
-                <select
-                  value={periodForm.teacherId}
-                  onChange={(e) => setPeriodForm({ ...periodForm, teacherId: e.target.value })}
-                  className="w-full px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl font-bold"
-                >
-                  <option value="">Unassigned</option>
-                  {facultyList.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.department})
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-[10px] font-bold text-gray-700 mb-0.5">
+                  Assigned Faculty (From Classroom Allotments)
+                </label>
+                {resolvedPeriodFaculty.status === 'conflict' ? (
+                  <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                    Conflict: Multiple accepted teachers ({resolvedPeriodFaculty.matches.map((m) => m.teacherName).join(', ')}). Resolve in Classroom Allotments before saving.
+                  </div>
+                ) : resolvedPeriodFaculty.status === 'assigned' ? (
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold flex items-center justify-between">
+                    <span>{resolvedPeriodFaculty.teacherName}</span>
+                    <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-700">
+                      Accepted
+                    </span>
+                  </div>
+                ) : (
+                  <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-semibold italic">
+                    Unassigned
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">

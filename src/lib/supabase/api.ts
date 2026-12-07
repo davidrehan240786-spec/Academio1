@@ -29,8 +29,6 @@ import type {
   AttendanceRecordInsert,
   IAMarkInsert,
   AssignmentMarkInsert,
-  CorrectionRequestRow,
-  CorrectionRequestInsert,
   AcademicConfigRow,
   AcademicConfigUpdate,
   AnnouncementRow,
@@ -1131,13 +1129,59 @@ export async function listMyAllAttendance(studentId?: string): Promise<Result<At
 }
 
 /** List all attendance records for a specific classroom and subject (ordered by date descending). */
+export async function listAttendanceSessions(params: {
+  classroomId: string;
+  subjectId: string;
+}): Promise<Result<import('./types').AttendanceSessionRow[]>> {
+  const { data, error } = await supabase
+    .from('attendance_sessions')
+    .select('id, classroom_id, subject_id, timetable_slot_id, session_date, period_number, start_time, end_time, topic, recorded_by, created_at, updated_at')
+    .eq('classroom_id', params.classroomId)
+    .eq('subject_id', params.subjectId)
+    .order('session_date', { ascending: false })
+    .order('period_number', { ascending: true });
+  if (error) {
+    if (error.code === '42P01') {
+      return ok([]);
+    }
+    return fail(error.message);
+  }
+  return ok((data ?? []) as import('./types').AttendanceSessionRow[]);
+}
+
+export async function upsertAttendanceSession(params: {
+  classroomId: string;
+  subjectId: string;
+  sessionDate: string;
+  periodNumber: number;
+  timetableSlotId?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  topic?: string | null;
+}): Promise<Result<import('./types').AttendanceSessionRow>> {
+  const { data, error } = await supabase.rpc('upsert_attendance_session', {
+    p_classroom_id: params.classroomId,
+    p_subject_id: params.subjectId,
+    p_session_date: params.sessionDate,
+    p_period_number: params.periodNumber || 1,
+    p_timetable_slot_id: params.timetableSlotId || null,
+    p_start_time: params.startTime || null,
+    p_end_time: params.endTime || null,
+    p_topic: params.topic || null,
+  });
+  if (error || !data) {
+    return fail(error?.message || 'Failed to upsert attendance session.');
+  }
+  return ok(data as import('./types').AttendanceSessionRow);
+}
+
 export async function listSubjectAttendance(params: {
   classroomId: string;
   subjectId: string;
 }): Promise<Result<AttendanceRecordRow[]>> {
   const { data, error } = await supabase
     .from('attendance_records')
-    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at')
+    .select('id, classroom_id, subject_id, session_id, period_number, date_attended, student_id, present, recorded_by, recorded_at')
     .eq('classroom_id', params.classroomId)
     .eq('subject_id', params.subjectId)
     .order('date_attended', { ascending: false });
@@ -1152,13 +1196,15 @@ export async function insertAttendanceSession(
   const { data, error } = await supabase
     .from('attendance_records')
     .insert(records)
-    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at');
+    .select('id, classroom_id, subject_id, session_id, period_number, date_attended, student_id, present, recorded_by, recorded_at');
   if (error) return fail(error.message);
   return ok((data ?? []) as AttendanceRecordRow[]);
 }
 
-/** Upsert attendance records for a session with conflict key (classroom_id, subject_id, date_attended, student_id) to support corrections and re-entry. */
-/** Bulk-upsert attendance records with conflict key (classroom_id, subject_id, date_attended, student_id). */
+/**
+ * Bulk-upsert attendance records linked to session_id (conflict key: session_id,student_id)
+ * with fallback to legacy (classroom_id,subject_id,date_attended,student_id) if session_id is absent.
+ */
 export async function upsertAttendanceRecords(
   records: AttendanceRecordInsert[]
 ): Promise<Result<AttendanceRecordRow[]>> {
@@ -1167,13 +1213,58 @@ export async function upsertAttendanceRecords(
   const actorId = authData?.user?.id;
   if (!actorId) return fail('Authentication required to save attendance.');
   const payload = records.map((r) => ({ ...r, recorded_by: actorId }));
+  const hasSessionId = payload.every((r) => Boolean(r.session_id));
 
   const { data, error } = await supabase
     .from('attendance_records')
-    .upsert(payload, { onConflict: 'classroom_id,subject_id,date_attended,student_id' })
-    .select('id, classroom_id, subject_id, date_attended, student_id, present, recorded_by, recorded_at');
+    .upsert(payload, {
+      onConflict: hasSessionId
+        ? 'session_id,student_id'
+        : 'classroom_id,subject_id,date_attended,student_id',
+    })
+    .select('id, classroom_id, subject_id, session_id, period_number, date_attended, student_id, present, recorded_by, recorded_at');
   if (error) return fail(error.message);
   return ok((data ?? []) as AttendanceRecordRow[]);
+}
+
+/**
+ * Atomically upsert an attendance_sessions row and link all student attendance_records to its session_id.
+ */
+export async function saveSessionAndAttendanceRecords(params: {
+  classroomId: string;
+  subjectId: string;
+  sessionDate: string;
+  periodNumber: number;
+  timetableSlotId?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  topic?: string | null;
+  records: Omit<AttendanceRecordInsert, 'session_id' | 'period_number'>[];
+}): Promise<Result<{ session: import('./types').AttendanceSessionRow; records: AttendanceRecordRow[] }>> {
+  const sessionRes = await upsertAttendanceSession({
+    classroomId: params.classroomId,
+    subjectId: params.subjectId,
+    sessionDate: params.sessionDate,
+    periodNumber: params.periodNumber,
+    timetableSlotId: params.timetableSlotId,
+    startTime: params.startTime,
+    endTime: params.endTime,
+    topic: params.topic,
+  });
+  if (sessionRes.error || !sessionRes.data) {
+    return fail(sessionRes.error || 'Failed to save attendance session.');
+  }
+  const session = sessionRes.data;
+  const linkedRecords: AttendanceRecordInsert[] = params.records.map((r) => ({
+    ...r,
+    session_id: session.id,
+    period_number: session.period_number,
+  }));
+  const recRes = await upsertAttendanceRecords(linkedRecords);
+  if (recRes.error || !recRes.data) {
+    return fail(recRes.error || 'Failed to save attendance records.');
+  }
+  return ok({ session, records: recRes.data });
 }
 
 /** Update a single attendance record (subject teacher only). */
@@ -1404,125 +1495,6 @@ export function computeAttendanceSummary(records: AttendanceRecordRow[]) {
 // ─── Student Correction Requests (Disputes) ───────────────────────────────────
 
 /**
- * Submit a new student correction request.
- * RLS enforces:
- *  - Must be authenticated student
- *  - Student must be enrolled in classroom
- *  - Subject must belong to classroom
- *  - Status is forced to 'pending'
- */
-export async function submitCorrectionRequest(
-  record: CorrectionRequestInsert
-): Promise<Result<CorrectionRequestRow>> {
-  const { data, error } = await (supabase.from('correction_requests') as any)
-    .insert([record])
-    .select()
-    .single();
-
-  if (error) return fail(error.message);
-  return ok(data as unknown as CorrectionRequestRow);
-}
-
-/**
- * List all correction requests submitted by a specific student.
- */
-export async function listStudentCorrectionRequests(studentId: string): Promise<Result<any[]>> {
-  const { data, error } = await (supabase.from('correction_requests') as any)
-    .select(`
-      id,
-      classroom_id,
-      subject_id,
-      student_id,
-      request_type,
-      item_reference,
-      original_value,
-      requested_value,
-      reason,
-      status,
-      created_at,
-      reviewed_by,
-      reviewed_at,
-      resolution_note,
-      subjects:subject_id (id, code, name),
-      classrooms:classroom_id (id, name, semester, section)
-    `)
-    .eq('student_id', studentId)
-    .order('created_at', { ascending: false });
-
-  if (error) return fail(error.message);
-  return ok(data ?? []);
-}
-
-/**
- * List correction requests for a Subject Teacher.
- * RLS automatically scopes records to classrooms and subjects assigned to caller.
- */
-export async function listSubjectTeacherCorrectionRequests(params?: {
-  classroomId?: string;
-  subjectId?: string;
-}): Promise<Result<any[]>> {
-  let query = (supabase.from('correction_requests') as any)
-    .select(`
-      id,
-      classroom_id,
-      subject_id,
-      student_id,
-      request_type,
-      item_reference,
-      original_value,
-      requested_value,
-      reason,
-      status,
-      created_at,
-      reviewed_by,
-      reviewed_at,
-      resolution_note,
-      subjects:subject_id (id, code, name),
-      classrooms:classroom_id (id, name, semester, section),
-      profiles:student_id (id, display_name, usn, avatar_url)
-    `)
-    .order('created_at', { ascending: false });
-
-  if (params?.classroomId) {
-    query = query.eq('classroom_id', params.classroomId);
-  }
-  if (params?.subjectId) {
-    query = query.eq('subject_id', params.subjectId);
-  }
-
-  const { data, error } = await query;
-  if (error) return fail(error.message);
-  return ok(data ?? []);
-}
-
-/**
- * Subject Teacher adjudication RPC call.
- * Updates status, records reviewer profile id, reviewed_at timestamp, and resolution note.
- */
-export async function respondToCorrectionRequest(
-  requestId: string,
-  decision: 'approved' | 'rejected',
-  note: string,
-  applyToLedger: boolean = false
-): Promise<Result<void>> {
-  if (!note || !note.trim()) {
-    return fail('A non-empty resolution note is required');
-  }
-  if (applyToLedger) {
-    const res = await respondAndApplyCorrectionRequest(requestId, decision, note.trim(), true);
-    if (res.error) return fail(res.error);
-    return ok(undefined);
-  }
-  const { error } = await (supabase.rpc as any)('respond_to_correction_request', {
-    p_request_id: requestId,
-    p_decision: decision,
-    p_note: note.trim(),
-  });
-  if (error) return fail(error.message);
-  return ok(undefined);
-}
-
-/**
  * Fetch accepted subjects assigned to a student's classroom.
  */
 export async function listClassroomSubjectsForStudent(
@@ -1540,6 +1512,21 @@ export async function listClassroomSubjectsForStudent(
 
   if (error) return fail(error.message);
   return ok(data ?? []);
+}
+
+/**
+ * Resolve accepted subject teacher identities & display names for a student's enrolled classroom
+ * via a strictly scoped SECURITY DEFINER RPC (never exposes unrelated faculty profiles).
+ */
+export async function listStudentClassroomFaculty(
+  classroomId: string
+): Promise<Result<Array<{ classroom_id: string; subject_id: string; teacher_id: string; teacher_name: string }>>> {
+  const { data, error } = await (supabase.rpc as any)('get_student_classroom_faculty', {
+    p_classroom_id: classroomId,
+  });
+
+  if (error) return fail(error.message);
+  return ok((data ?? []) as Array<{ classroom_id: string; subject_id: string; teacher_id: string; teacher_name: string }>);
 }
 
 // ─── Phase 6: Admin Management & Academic Configuration APIs ─────────────────
@@ -2255,26 +2242,6 @@ export async function adminPromoteClassroomStudents(
     p_source_classroom_id: sourceClassroomId,
     p_target_semester: targetSemester,
     p_target_classroom_id: targetClassroomId || null,
-  });
-
-  if (error) return fail(error.message);
-  return ok(data as any);
-}
-
-/**
- * Adjudicate a student correction request with automatic attendance ledger update (RPC).
- */
-export async function respondAndApplyCorrectionRequest(
-  requestId: string,
-  decision: 'approved' | 'rejected',
-  note: string,
-  applyToLedger: boolean = true
-): Promise<Result<{ success: boolean; ledger_updated: boolean }>> {
-  const { data, error } = await supabase.rpc('respond_and_apply_correction_request', {
-    p_request_id: requestId,
-    p_decision: decision,
-    p_note: note,
-    p_apply_ledger: applyToLedger,
   });
 
   if (error) return fail(error.message);

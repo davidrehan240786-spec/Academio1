@@ -578,7 +578,7 @@ serve(async (req: Request) => {
     let profileRow: any = null;
     let profileUpdateErr: any = null;
 
-    const requirePasswordChange = cleanRole === "class_teacher" || cleanRole === "subject_teacher";
+    const requirePasswordChange = cleanRole === "class_teacher" || cleanRole === "subject_teacher" || cleanRole === "student";
 
     if (existingNewProfile) {
       if (callerProfile.role === "admin") {

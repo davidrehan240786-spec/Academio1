@@ -13,7 +13,6 @@ import {
   IAMarksEntry,
   Assignment,
   AcademicAlert,
-  CorrectionRequest,
   Announcement,
   InAppNotification,
   ActivityLog,
@@ -29,17 +28,17 @@ import {
 export const initialColleges: College[] = [
   {
     id: 'col-1',
-    name: 'Jain College of Engineering and Technology, Hubli',
-    code: 'JCET-01',
-    contactPerson: 'Dr. K. N. Subramanya (Principal)',
-    email: 'principal@jcet.edu.in',
-    phone: '+91 80 6717 8000',
-    address: 'Unkal Lake Road, Hubli, Karnataka 580031',
+    name: 'Institution',
+    code: 'INST',
+    contactPerson: 'Academic Administrator',
+    email: 'admin@academio.edu',
+    phone: '+91 80 0000 0000',
+    address: 'Main Academic Campus',
     totalClasses: 18,
     totalTeachers: 42,
     totalStudents: 1040,
     status: 'active',
-    affiliation: 'VTU Affiliated',
+    affiliation: 'University Affiliated',
     establishedYear: 2017
   },
   {
@@ -411,7 +410,7 @@ export const initialAlerts: AcademicAlert[] = [
     type: 'attendance_critical',
     severity: 'critical',
     title: 'Attendance Shortage in Computer Networks',
-    reason: 'Subject attendance is 71.4%, which is below the mandatory VTU 75% examination eligibility threshold.',
+    reason: 'Subject attendance is 71.4%, which is below the mandatory 75% examination eligibility threshold.',
     thresholdValue: 75,
     currentValue: 71.4,
     recommendedAction: 'Attend next 5 consecutive lectures without absence to recover percentage to 76.5%.',
@@ -485,7 +484,7 @@ export const initialNotifications: InAppNotification[] = [
     id: 'notif-1',
     recipientId: 'stu-1',
     title: 'Attendance Shortage Warning: Computer Networks',
-    message: 'Your attendance in Computer Networks is currently 71.4%, which is below the VTU mandatory 75% threshold.',
+    message: 'Your attendance in Computer Networks is currently 71.4%, which is below the mandatory 75% threshold.',
     type: 'attendance_critical',
     severity: 'critical',
     relatedRecordType: 'attendance',
@@ -608,48 +607,12 @@ export const initialAssignments: Assignment[] = [
   }
 ];
 
-export const initialCorrectionRequests: CorrectionRequest[] = [
-  {
-    id: 'req-1',
-    studentId: 'stu-1',
-    studentUsn: '2JH22CS084',
-    studentName: 'Rahul Sharma',
-    classId: 'cls-1',
-    className: '5th Sem CSE-A',
-    subjectCode: '21CS52',
-    subjectName: 'Computer Networks',
-    type: 'attendance',
-    details: 'Attended the guest lecture on IPv6 routing on Oct 4th, but was marked absent in portal attendance ledger.',
-    requestedValue: 'Present (Oct 04, Period 3)',
-    originalValue: 'Absent',
-    status: 'pending',
-    date: '2026-10-09'
-  },
-  {
-    id: 'req-2',
-    studentId: 'stu-5',
-    studentUsn: '2JH22CS088',
-    studentName: 'Mohammed Zaid',
-    classId: 'cls-1',
-    className: '5th Sem CSE-A',
-    subjectCode: '21CS53',
-    subjectName: 'Database Management Systems',
-    type: 'ia_marks',
-    details: 'Question 3b in IA-1 paper was awarded 4 marks, but entered as 2 marks in the marks sheet.',
-    requestedValue: '26/30',
-    originalValue: '24/30',
-    status: 'approved',
-    date: '2026-10-06',
-    resolutionNote: 'Verified original test script. Marks updated by Dr. Srinivas.'
-  }
-];
-
 export const initialAnnouncements: Announcement[] = [
   {
     id: 'ann-1',
     collegeId: 'all',
-    title: 'VTU 5th Semester Internal Assessment-2 Schedule & Guidelines',
-    content: 'Continuous Internal Evaluation (CIE-2) for 5th semester BE will commence from October 27th to November 2nd, 2026. All students must maintain a minimum of 75% attendance to be eligible.',
+    title: '5th Semester Internal Assessment-2 Schedule & Guidelines',
+    content: 'Continuous Internal Evaluation (CIE-2) for 5th semester will commence from October 27th to November 2nd, 2026. All students must maintain a minimum of 75% attendance to be eligible.',
     targetRole: 'all',
     priority: 'urgent',
     authorName: 'Academic Directorate',
@@ -700,10 +663,14 @@ export const initialAcademicConfig: AcademicConfig = {
   semesterType: 'Odd',
   alertEvaluationFrequency: 'Daily',
   autoNotifyMentors: true,
-  collegeName: 'Jain College of Engineering and Technology, Hubli',
-  collegeCode: 'JCET',
-  affiliation: 'Visvesvaraya Technological University (VTU)',
-  contactEmail: 'principal@jcet.edu.in',
+  collegeName: 'Institution',
+  collegeCode: 'INST',
+  affiliation: '',
+  programLabel: '',
+  logoUrl: '',
+  address: '',
+  contactEmail: '',
+  contactPhone: '',
   departments: ['CSE', 'ISE', 'ECE', 'AIML', 'EEE', 'ME', 'CIVIL', 'Others']
 };
 
@@ -984,7 +951,7 @@ export const initialAuditLogs: AuditLogItem[] = [
     action: 'System Configuration Updated',
     targetResource: 'Academic Alert Rules',
     status: 'info',
-    details: 'Verified minimum attendance threshold at 75% according to VTU regulations.'
+    details: 'Verified minimum attendance threshold at 75% according to institutional regulations.'
   }
 ];
 

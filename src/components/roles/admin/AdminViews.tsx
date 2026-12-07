@@ -56,6 +56,7 @@ import { DepartmentSelectField } from '../../common/DepartmentSelectField';
 import { DEFAULT_DEPARTMENT_CODES, getDepartmentShortCode } from '../../../constants/departments';
 import { EditSubjectModal, DeleteSubjectModal, SubjectEditTarget } from '../../common/SubjectEditDeleteModals';
 import { ChangePasswordCard } from '../../common/ChangePasswordCard';
+import { AccountSessionCard } from '../../common/AccountSessionCard';
 import { adminUpdateProfile, isSupabaseConfigured, validateProductionConfig } from '../../../lib/supabase';
 import { UserAccount, UserRole, ClassTeacher, AuditLogItem, ClassroomSubjectAllocation, Subject, AcademicConfig, ClassSection } from '../../../types/academic';
 import { AdminTeacherManagement } from './AdminTeacherManagement';
@@ -94,6 +95,10 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
     currentRole,
     academicConfig,
     updateAcademicConfig,
+    subjectConfigs,
+    getSubjectConfig,
+    updateSubjectConfig,
+    resetSubjectConfig,
     addUserAccount,
     updateUserAccount,
     toggleUserStatus,
@@ -162,6 +167,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
   // Class Teacher Modals
   const [isCreateCTModalOpen, setIsCreateCTModalOpen] = useState(false);
   const [isPromoteTeacherModalOpen, setIsPromoteTeacherModalOpen] = useState(false);
+  const [isPromotingTeacher, setIsPromotingTeacher] = useState(false);
   const [assigningCT, setAssigningCT] = useState<ClassTeacher | null>(null);
   const [viewingCT, setViewingCT] = useState<ClassTeacher | null>(null);
   const [ctStatusConfirm, setCtStatusConfirm] = useState<ClassTeacher | null>(null);
@@ -306,7 +312,35 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [configValidationErrors, setConfigValidationErrors] = useState<string[]>([]);
   const [configSaveSuccess, setConfigSaveSuccess] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'policy' | 'institution' | 'profile'>('policy');
+  const [settingsTab, setSettingsTab] = useState<'policy' | 'subjects' | 'institution' | 'profile'>('policy');
+  const [adminConfigClassId, setAdminConfigClassId] = useState<string>(() => classes[0]?.id || '');
+  const [adminConfigSubjectCode, setAdminConfigSubjectCode] = useState<string>(() => subjects[0]?.code || '');
+  const [isSavingSubjectCfg, setIsSavingSubjectCfg] = useState(false);
+  const [adminSubjectConfigForm, setAdminSubjectConfigForm] = useState(() => {
+    const firstCls = classes[0]?.id || '';
+    const firstSub = subjects[0];
+    return getSubjectConfig(firstSub?.code || '', firstCls || undefined, firstSub?.id);
+  });
+
+  useEffect(() => {
+    if (!adminConfigClassId && classes[0]?.id) {
+      setAdminConfigClassId(classes[0].id);
+    }
+  }, [classes, adminConfigClassId]);
+
+  useEffect(() => {
+    if (!adminConfigSubjectCode && subjects[0]?.code) {
+      setAdminConfigSubjectCode(subjects[0].code);
+    }
+  }, [subjects, adminConfigSubjectCode]);
+
+  useEffect(() => {
+    if (!adminConfigSubjectCode) return;
+    const sub = subjects.find((s) => s.code === adminConfigSubjectCode);
+    setAdminSubjectConfigForm(
+      getSubjectConfig(adminConfigSubjectCode, adminConfigClassId || undefined, sub?.id)
+    );
+  }, [adminConfigClassId, adminConfigSubjectCode, subjects, subjectConfigs, getSubjectConfig]);
   const [newDepartmentInput, setNewDepartmentInput] = useState('');
   const [adminProfileForm, setAdminProfileForm] = useState({
     displayName: currentUser?.profile?.display_name || currentUser?.name || '',
@@ -447,7 +481,9 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
         ).toFixed(1)
       )
       : null;
-  const studentsBelow75Count = studentsWithAtt.filter((s) => s.overallAttendance < 75).length;
+  const studentsBelow75Count = studentsWithAtt.filter(
+    (s) => s.overallAttendance < academicConfig.minAttendancePercent
+  ).length;
   const studentsBelow75Pct =
     studentsWithAtt.length > 0
       ? Math.round((studentsBelow75Count / studentsWithAtt.length) * 100)
@@ -889,7 +925,15 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
       (a) => a.classroomId === classroomId && a.subjectId === allotSubjectForm.subjectId
     );
     if (alreadyAllocated) {
-      showToast('This subject is already allocated to this classroom.', 'warning');
+      showToast('This subject is already allocated to this classroom. Use Reassign to change faculty.', 'warning');
+      return;
+    }
+
+    const alreadyPending = teachingRequests.some(
+      (r) => r.classroomId === classroomId && r.subjectId === allotSubjectForm.subjectId && r.status === 'pending'
+    );
+    if (alreadyPending) {
+      showToast('A teaching request is already pending for this subject. Cancel or reassign it from the row below.', 'warning');
       return;
     }
 
@@ -1008,11 +1052,11 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
             <span>{currentUser?.profile?.college || 'Institutional Portal'}</span>
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live
+              <span className="size-1.5 rounded-full bg-emerald-500" /> Live
             </span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">System Administration</h2>
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">System Administration</h2>
+          <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
             <span>{totalUsers} Active Accounts</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono text-slate-700">{auditLogs.length} audit events</span>
@@ -1022,99 +1066,87 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setIsAddUserModalOpen(true)}
-            className="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus size={14} /> User
           </button>
           <button
             onClick={() => setCurrentPage('teacher-management')}
-            className="bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors border border-slate-200 shadow-2xs"
+            className="bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors border border-slate-200 cursor-pointer"
           >
-            <UserPlus size={14} /> Teacher
+            <UserPlus size={14} className="text-slate-500" /> Teacher
           </button>
         </div>
       </div>
 
-
-
       {/* Compact Statistic Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <div
           onClick={() => setCurrentPage('user-management')}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
+          className="bg-white p-3.5 rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors"
         >
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Total Users</span>
-            <div className="p-1 rounded bg-slate-100 text-slate-700">
-              <Users size={13} />
-            </div>
+            <span className="text-xs font-medium text-slate-600">Total Users</span>
+            <Users size={15} className="text-slate-400" />
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">{totalUsers}</div>
-          <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+          <div className="text-xl font-semibold font-mono tabular-nums text-slate-900">{totalUsers}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
             {totalUsers > 0 ? `${uniqueRolesCount} Role${uniqueRolesCount > 1 ? 's' : ''} Enrolled` : 'No Users Enrolled'}
           </div>
         </div>
 
         <div
           onClick={() => setCurrentPage('teacher-management')}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
+          className="bg-white p-3.5 rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors"
         >
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Class Teachers</span>
-            <div className="p-1 rounded bg-blue-50 text-blue-600">
-              <UserCheck size={13} />
-            </div>
+            <span className="text-xs font-medium text-slate-600">Class Teachers</span>
+            <UserCheck size={15} className="text-slate-400" />
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">{totalClassTeachers}</div>
-          <div className="text-[10px] text-blue-600 font-medium mt-0.5">
+          <div className="text-xl font-semibold font-mono tabular-nums text-slate-900">{totalClassTeachers}</div>
+          <div className="text-[11px] text-blue-600 font-medium mt-0.5 tabular-nums">
             {classTeachers.filter((c) => c.assignedClassId).length} Assigned
           </div>
         </div>
 
         <div
           onClick={() => setCurrentPage('teacher-management')}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
+          className="bg-white p-3.5 rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors"
         >
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Subject Teachers</span>
-            <div className="p-1 rounded bg-emerald-50 text-emerald-600">
-              <BookOpen size={13} />
-            </div>
+            <span className="text-xs font-medium text-slate-600">Subject Teachers</span>
+            <BookOpen size={15} className="text-slate-400" />
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">{totalTeachers}</div>
-          <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+          <div className="text-xl font-semibold font-mono tabular-nums text-slate-900">{totalTeachers}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
             {subjectTeachers.filter((t) => t.status === 'active').length} Active Faculty
           </div>
         </div>
 
         <div
           onClick={() => setCurrentPage('student-management')}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs cursor-pointer hover:border-slate-300 transition-colors"
+          className="bg-white p-3.5 rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors"
         >
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Students</span>
-            <div className="p-1 rounded bg-amber-50 text-amber-600">
-              <GraduationCap size={13} />
-            </div>
+            <span className="text-xs font-medium text-slate-600">Students</span>
+            <GraduationCap size={15} className="text-slate-400" />
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">{totalStudents}</div>
-          <div className="text-[10px] text-slate-400 font-medium mt-0.5">
+          <div className="text-xl font-semibold font-mono tabular-nums text-slate-900">{totalStudents}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
             {totalStudents > 0 ? `${students.filter((s) => s.status === 'active').length} Active Enrolled` : 'Enrolled Students'}
           </div>
         </div>
 
         <div
           onClick={() => setCurrentPage('classes-overview')}
-          className="bg-white p-3 rounded-lg border border-slate-200/90 shadow-2xs col-span-2 sm:col-span-1 cursor-pointer hover:border-slate-300 transition-colors"
+          className="bg-white p-3.5 rounded-xl border border-slate-200 col-span-2 sm:col-span-1 cursor-pointer hover:border-slate-300 transition-colors"
         >
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider">Classrooms</span>
-            <div className="p-1 rounded bg-purple-50 text-purple-600">
-              <FolderTree size={13} />
-            </div>
+            <span className="text-xs font-medium text-slate-600">Classrooms</span>
+            <FolderTree size={15} className="text-slate-400" />
           </div>
-          <div className="text-xl font-bold font-mono tabular-nums text-slate-900">{totalClasses}</div>
-          <div className="text-[10px] text-slate-400 font-medium mt-0.5">All Monitored</div>
+          <div className="text-xl font-semibold font-mono tabular-nums text-slate-900">{totalClasses}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">All Monitored</div>
         </div>
       </div>
 
@@ -1289,7 +1321,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                   <div
                     style={{ width: `${overallAttendanceAvg ?? 0}%` }}
-                    className={`h-full rounded-full transition-all ${overallAttendanceAvg !== null && overallAttendanceAvg >= 75
+                    className={`h-full rounded-full transition-all ${overallAttendanceAvg !== null && overallAttendanceAvg >= academicConfig.minAttendancePercent
                         ? 'bg-emerald-500'
                         : 'bg-amber-500'
                       }`}
@@ -1345,12 +1377,12 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
   // 2. USER MANAGEMENT VIEW (Section 5)
   // =========================================================================
   const renderUserManagement = () => (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">User Management</h2>
-          <p className="text-xs text-gray-500 mt-0.5">
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">User Management</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
             Manage accounts, configure user roles, activate or suspend access, and inspect profile information.
           </p>
         </div>
@@ -1369,18 +1401,18 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 }
               }}
               disabled={isManualRefreshing || isLoadingData}
-              className="p-2.5 rounded-xl border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 font-bold text-xs flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+              className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
               title="Refresh Users from Supabase"
             >
-              <RefreshCw size={14} className={isManualRefreshing || isLoadingData ? 'animate-spin text-black' : ''} />
+              <RefreshCw size={14} className={isManualRefreshing || isLoadingData ? 'animate-spin text-blue-600' : ''} />
               <span className="hidden sm:inline">Refresh</span>
             </button>
           )}
           <button
             onClick={() => setIsAddUserModalOpen(true)}
-            className="bg-black hover:bg-gray-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <UserPlus size={15} /> Create User Account
+            <UserPlus size={14} /> Create User Account
           </button>
         </div>
       </div>
@@ -1439,10 +1471,10 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
       />
 
       {/* User Table (Desktop) */}
-      <div className="hidden md:block bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
+      <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-gray-50 text-[10.5px] font-extrabold uppercase text-gray-400 tracking-wider border-b border-gray-200">
+            <thead className="bg-slate-50 text-xs font-semibold text-slate-600 border-b border-slate-200">
               <tr>
                 <th className="px-5 py-3.5">User</th>
                 <th className="px-4 py-3.5">Identifier</th>
@@ -1620,7 +1652,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
           </button>
           <button
             onClick={() => setIsCreateCTModalOpen(true)}
-            className="bg-black hover:bg-gray-800 text-white px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm"
+            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <UserPlus size={15} /> Create Class Teacher
           </button>
@@ -1791,7 +1823,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                         setAssigningCT(ct);
                         setSelectedClassIdToAssign(ct.assignedClassId || '');
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-black hover:bg-gray-800 text-white font-bold text-[11px] transition-colors"
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-[11px] transition-colors cursor-pointer"
                     >
                       {isAssigned ? 'Reassign' : 'Assign Class'}
                     </button>
@@ -1858,10 +1890,10 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
     }
 
     return (
-      <div className="space-y-6">
+      <div className="space-y-4">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">Classes & Curriculum Directory</h2>
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">Classes &amp; Curriculum Directory</h2>
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
             <button
               onClick={async () => {
@@ -1874,7 +1906,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 }
               }}
               disabled={isLoadingData || isManualRefreshing}
-              className="p-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-700 font-bold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
               title="Refresh database records"
             >
               <RefreshCw size={14} className={isLoadingData || isManualRefreshing ? 'animate-spin text-blue-600' : ''} />
@@ -1882,13 +1914,13 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
             </button>
             <button
               onClick={() => setIsCreateSubjectModalOpen(true)}
-              className="border border-gray-300 hover:bg-gray-50 text-gray-900 px-3 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors"
+              className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <BookOpen size={14} /> New Subject
+              <BookOpen size={14} className="text-slate-500" /> New Subject
             </button>
             <button
               onClick={openCreateClassroomModal}
-              className="bg-black hover:bg-gray-800 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all"
+              className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus size={14} /> New Classroom
             </button>
@@ -1896,23 +1928,23 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
               <button
                 type="button"
                 onClick={() => setIsSemesterMenuOpen((prev) => !prev)}
-                className="border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 px-3 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors shadow-2xs"
+                className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 rounded-lg font-medium text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
               >
-                <GraduationCap size={14} className="text-purple-700" />
+                <GraduationCap size={14} className="text-blue-600" />
                 <span>Semester / Rollover</span>
-                <ChevronDown size={13} className="text-gray-500" />
+                <ChevronDown size={14} className="text-slate-400" />
               </button>
               {isSemesterMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-48 rounded-2xl bg-white border border-gray-200 shadow-lg py-1.5 z-30">
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white border border-slate-200 shadow-lg py-1.5 z-30">
                   <button
                     type="button"
                     onClick={() => {
                       setIsSemesterMenuOpen(false);
                       setIsPromoteCohortModalOpen(true);
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-bold text-gray-800 hover:bg-purple-50 hover:text-purple-900 flex items-center gap-2 transition-colors"
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-50 hover:text-blue-700 flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <GraduationCap size={14} className="text-purple-700" />
+                    <GraduationCap size={14} className="text-blue-600" />
                     <span>Promote Semester</span>
                   </button>
                   <button
@@ -1921,9 +1953,9 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                       setIsSemesterMenuOpen(false);
                       setIsRolloverModalOpen(true);
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-bold text-gray-800 hover:bg-amber-50 hover:text-amber-900 flex items-center gap-2 transition-colors"
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-800 hover:bg-amber-50 hover:text-amber-900 flex items-center gap-2 transition-colors cursor-pointer"
                   >
-                    <RotateCcw size={14} className="text-amber-700" />
+                    <RotateCcw size={14} className="text-amber-600" />
                     <span>Year Rollover</span>
                   </button>
                 </div>
@@ -2014,7 +2046,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 </p>
                 <button
                   onClick={openCreateClassroomModal}
-                  className="mt-4 px-3.5 py-1.5 rounded-xl bg-black text-white font-bold text-xs inline-flex items-center gap-1.5"
+                  className="mt-4 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Plus size={13} /> Create Classroom
                 </button>
@@ -2177,7 +2209,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 </p>
                 <button
                   onClick={() => setIsCreateSubjectModalOpen(true)}
-                  className="mt-4 px-3.5 py-1.5 rounded-xl bg-black text-white font-bold text-xs inline-flex items-center gap-1.5"
+                  className="mt-4 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Plus size={13} /> Add Subject
                 </button>
@@ -2359,7 +2391,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
             </button>
             <button
               onClick={handleExportAuditLogs}
-              className="bg-black hover:bg-gray-800 text-white px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors"
+              className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
               title="Download currently filtered audit trail as CSV"
             >
               <Download size={13} />
@@ -2535,7 +2567,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
               {hasActiveFilters && (
                 <button
                   onClick={handleResetAuditFilters}
-                  className="mt-4 px-4 py-2 bg-black hover:bg-gray-800 text-white rounded-xl font-bold text-xs transition-colors"
+                  className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Reset Filters
                 </button>
@@ -2741,7 +2773,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
       setConfigValidationErrors([]);
       setConfigSaveSuccess(false);
       if (!configForm.collegeName?.trim() || !configForm.collegeCode?.trim()) {
-        setConfigValidationErrors(['College Name and College Code are required.']);
+        setConfigValidationErrors(['Institution Name and Short Code are required.']);
         return;
       }
       setIsSavingConfig(true);
@@ -2793,13 +2825,18 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
     };
 
     return (
-      <div className="max-w-4xl space-y-6">
+      <div className="max-w-4xl space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">Admin Settings</h2>
+          <div>
+            <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">Settings</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Manage academic policies, institutional details, and your account security.
+            </p>
+          </div>
           <div className="flex items-center gap-2 self-start sm:self-auto">
             <span
-              className={`text-[10px] font-bold px-2.5 py-1 rounded-full border ${isSupabaseConfigured
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              className={`text-xs font-medium px-2.5 py-1 rounded-lg border ${isSupabaseConfigured
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
             >
@@ -2809,11 +2846,11 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
         </div>
 
         {/* 3 Compact Tabs */}
-        <div className="flex items-center gap-1.5 bg-gray-100/80 p-1 rounded-2xl w-fit overflow-x-auto">
+        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-fit max-w-full overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setSettingsTab('policy')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${settingsTab === 'policy'
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${settingsTab === 'policy'
                 ? 'bg-white text-black shadow-2xs'
                 : 'text-gray-600 hover:text-black'
               }`}
@@ -2822,8 +2859,18 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
           </button>
           <button
             type="button"
+            onClick={() => setSettingsTab('subjects')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${settingsTab === 'subjects'
+                ? 'bg-white text-black shadow-2xs'
+                : 'text-gray-600 hover:text-black'
+              }`}
+          >
+            Subject Configs
+          </button>
+          <button
+            type="button"
             onClick={() => setSettingsTab('institution')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${settingsTab === 'institution'
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${settingsTab === 'institution'
                 ? 'bg-white text-black shadow-2xs'
                 : 'text-gray-600 hover:text-black'
               }`}
@@ -2833,12 +2880,12 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
           <button
             type="button"
             onClick={() => setSettingsTab('profile')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${settingsTab === 'profile'
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${settingsTab === 'profile'
                 ? 'bg-white text-black shadow-2xs'
                 : 'text-gray-600 hover:text-black'
               }`}
           >
-            My Profile
+            Profile &amp; Security
           </button>
         </div>
 
@@ -3066,7 +3113,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
               <button
                 type="submit"
                 disabled={isSavingConfig || (currentUser?.role && currentUser.role !== 'admin')}
-                className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {isSavingConfig ? (
                   <>
@@ -3084,6 +3131,216 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
           </form>
         )}
 
+        {/* TAB 2: PER-CLASSROOM SUBJECT CONFIGURATIONS */}
+        {settingsTab === 'subjects' && (
+          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-xs space-y-5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-black text-gray-900">Classroom Subject Assessment &amp; Ledger Config</h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Keyed strictly by <span className="font-mono font-semibold">(classroom_id, subject_id)</span> so settings never leak across classrooms.
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border self-start sm:self-auto ${
+                  adminSubjectConfigForm.isMarksLocked
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {adminSubjectConfigForm.isMarksLocked ? 'Ledger Locked' : 'Ledger Open'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Classroom</label>
+                <select
+                  value={adminConfigClassId}
+                  onChange={(e) => setAdminConfigClassId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                >
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} (Sem {c.semester})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Subject</label>
+                <select
+                  value={adminConfigSubjectCode}
+                  onChange={(e) => setAdminConfigSubjectCode(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                >
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.code}>
+                      {s.code} — {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">IA Max Marks (1–100)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={adminSubjectConfigForm.iaMaxMarks}
+                  onChange={(e) =>
+                    setAdminSubjectConfigForm({ ...adminSubjectConfigForm, iaMaxMarks: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">IA Test Count (1–5)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={adminSubjectConfigForm.iaTestCount}
+                  onChange={(e) =>
+                    setAdminSubjectConfigForm({ ...adminSubjectConfigForm, iaTestCount: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Passing Marks % (1–100)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={adminSubjectConfigForm.passingMarksPercent}
+                  onChange={(e) =>
+                    setAdminSubjectConfigForm({ ...adminSubjectConfigForm, passingMarksPercent: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Assignment Max Marks (1–100)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={adminSubjectConfigForm.assignmentMaxMarks}
+                  onChange={(e) =>
+                    setAdminSubjectConfigForm({ ...adminSubjectConfigForm, assignmentMaxMarks: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Assignment Count (0–10)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={adminSubjectConfigForm.assignmentCount}
+                  onChange={(e) =>
+                    setAdminSubjectConfigForm({ ...adminSubjectConfigForm, assignmentCount: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-gray-700 block mb-1">Attendance Shortage % (1–100)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={adminSubjectConfigForm.attendanceShortageThreshold}
+                  onChange={(e) =>
+                    setAdminSubjectConfigForm({
+                      ...adminSubjectConfigForm,
+                      attendanceShortageThreshold: Number(e.target.value),
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-200 cursor-pointer">
+              <div>
+                <span className="font-bold text-gray-900 block">Lock Marks Ledger</span>
+                <span className="text-[11px] text-gray-500">
+                  Blocks all IA and assignment marks edits for this classroom and subject.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(adminSubjectConfigForm.isMarksLocked)}
+                onChange={(e) =>
+                  setAdminSubjectConfigForm({ ...adminSubjectConfigForm, isMarksLocked: e.target.checked })
+                }
+                className="w-4 h-4 accent-black"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                disabled={isSavingSubjectCfg || !adminConfigClassId || !adminConfigSubjectCode}
+                onClick={async () => {
+                  const sub = subjects.find((s) => s.code === adminConfigSubjectCode);
+                  if (!sub || !adminConfigClassId) return;
+                  setIsSavingSubjectCfg(true);
+                  try {
+                    const res = await resetSubjectConfig(sub.code, {
+                      classroomId: adminConfigClassId,
+                      subjectId: sub.id,
+                    });
+                    if (res.success) {
+                      setAdminSubjectConfigForm(getSubjectConfig(sub.code, adminConfigClassId, sub.id));
+                    }
+                  } finally {
+                    setIsSavingSubjectCfg(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl border border-gray-200 font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Reset to Baseline
+              </button>
+              <button
+                type="button"
+                disabled={isSavingSubjectCfg || !adminConfigClassId || !adminConfigSubjectCode}
+                onClick={async () => {
+                  const sub = subjects.find((s) => s.code === adminConfigSubjectCode);
+                  const cls = classes.find((c) => c.id === adminConfigClassId);
+                  if (!sub || !cls) return;
+                  setIsSavingSubjectCfg(true);
+                  try {
+                    await updateSubjectConfig(
+                      {
+                        ...adminSubjectConfigForm,
+                        subjectId: sub.id,
+                        subjectCode: sub.code,
+                        subjectName: sub.name,
+                        classId: cls.id,
+                        className: cls.name,
+                      },
+                      { classroomId: cls.id, subjectId: sub.id }
+                    );
+                  } finally {
+                    setIsSavingSubjectCfg(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <Save size={14} />
+                <span>{isSavingSubjectCfg ? 'Saving...' : 'Save Subject Config'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* TAB 2: INSTITUTION & DEPARTMENTS */}
         {settingsTab === 'institution' && (
           <form onSubmit={handleSaveInstitutionSettings} className="space-y-6">
@@ -3091,49 +3348,94 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
               <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                 <div className="flex items-center gap-2">
                   <Building2 size={16} className="text-blue-600" />
-                  <h3 className="text-sm font-black text-gray-900">Institutional Profile &amp; Departments</h3>
+                  <h3 className="text-sm font-black text-gray-900">Institution Profile &amp; Departments</h3>
                 </div>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                  {configForm.collegeCode || 'JCET'} • VTU
+                  {configForm.collegeCode || 'Academic ERP'}
+                  {configForm.affiliation ? ` · ${configForm.affiliation}` : ''}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
-                  <label className="font-bold text-gray-700 block mb-1">College Name *</label>
+                  <label className="font-bold text-gray-700 block mb-1">Institution Name *</label>
                   <input
                     type="text"
                     required
-                    value={configForm.collegeName || 'Jain College of Engineering and Technology, Hubli'}
+                    placeholder="e.g. National Institute of Engineering"
+                    value={configForm.collegeName ?? ''}
                     onChange={(e) => setConfigForm({ ...configForm, collegeName: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-gray-900 focus:outline-hidden focus:border-black"
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-gray-700 block mb-1">College Code *</label>
+                  <label className="font-bold text-gray-700 block mb-1">Short Code *</label>
                   <input
                     type="text"
                     required
-                    value={configForm.collegeCode || 'JCET'}
+                    placeholder="e.g. NIE"
+                    value={configForm.collegeCode ?? ''}
                     onChange={(e) => setConfigForm({ ...configForm, collegeCode: e.target.value.toUpperCase() })}
                     className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-mono font-bold text-gray-900 focus:outline-hidden focus:border-black"
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-gray-700 block mb-1">University Affiliation</label>
+                  <label className="font-bold text-gray-700 block mb-1">University / Board Affiliation</label>
                   <input
                     type="text"
-                    value={configForm.affiliation || 'Visvesvaraya Technological University (VTU)'}
+                    placeholder="Optional (e.g. Autonomous / State University)"
+                    value={configForm.affiliation ?? ''}
                     onChange={(e) => setConfigForm({ ...configForm, affiliation: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-gray-900 focus:outline-hidden focus:border-black"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Program Label</label>
+                  <input
+                    type="text"
+                    placeholder="Optional (e.g. B.E. / B.Tech / B.Sc.)"
+                    value={configForm.programLabel ?? ''}
+                    onChange={(e) => setConfigForm({ ...configForm, programLabel: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-gray-900 focus:outline-hidden focus:border-black"
                   />
                 </div>
                 <div>
                   <label className="font-bold text-gray-700 block mb-1">Institutional Contact Email</label>
                   <input
                     type="email"
-                    value={configForm.contactEmail || 'principal@jcet.edu.in'}
+                    placeholder="Optional (e.g. admin@institution.edu)"
+                    value={configForm.contactEmail ?? ''}
                     onChange={(e) => setConfigForm({ ...configForm, contactEmail: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-gray-900 focus:outline-hidden focus:border-black"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Institutional Contact Phone</label>
+                  <input
+                    type="text"
+                    placeholder="Optional (e.g. +91 80 0000 0000)"
+                    value={configForm.contactPhone ?? ''}
+                    onChange={(e) => setConfigForm({ ...configForm, contactPhone: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-gray-900 focus:outline-hidden focus:border-black"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Institution Logo URL</label>
+                  <input
+                    type="url"
+                    placeholder="Optional HTTPS image URL"
+                    value={configForm.logoUrl ?? ''}
+                    onChange={(e) => setConfigForm({ ...configForm, logoUrl: e.target.value })}
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-gray-900 focus:outline-hidden focus:border-black"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Campus Address</label>
+                  <input
+                    type="text"
+                    placeholder="Optional campus city or address"
+                    value={configForm.address ?? ''}
+                    onChange={(e) => setConfigForm({ ...configForm, address: e.target.value })}
                     className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-gray-900 focus:outline-hidden focus:border-black"
                   />
                 </div>
@@ -3218,7 +3520,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <button
                   type="submit"
                   disabled={isSavingConfig || (currentUser?.role && currentUser.role !== 'admin')}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {isSavingConfig ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
                   <span>{isSavingConfig ? 'Saving...' : 'Save Institution & Departments'}</span>
@@ -3288,7 +3590,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <button
                   type="submit"
                   disabled={isSavingAdminProfile}
-                  className="px-5 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+                  className="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {isSavingAdminProfile ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
                   <span>{isSavingAdminProfile ? 'Saving...' : 'Save Profile'}</span>
@@ -3301,22 +3603,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
         )}
 
         {/* Account Session & Sign Out */}
-        <div className="bg-white border border-rose-100 rounded-2xl px-5 py-3.5 shadow-xs flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600">
-              <LogOut size={15} />
-            </span>
-            <h4 className="text-sm font-bold text-gray-900">Account Session &amp; Logout</h4>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsLogoutModalOpen(true)}
-            className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 transition-colors border border-rose-200 shrink-0"
-          >
-            <LogOut size={14} />
-            <span>Sign Out</span>
-          </button>
-        </div>
+        <AccountSessionCard onSignOut={() => setIsLogoutModalOpen(true)} />
       </div>
     );
   };
@@ -3528,7 +3815,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <button
                   type="submit"
                   disabled={isProvisioningUser}
-                  className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold disabled:opacity-50 flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
                 >
                   {isProvisioningUser ? 'Provisioning...' : 'Create Account'}
                 </button>
@@ -3622,7 +3909,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <input
                   type="email"
                   required
-                  placeholder="e.g. rajeshwari.s@jcet.edu.in"
+                  placeholder="e.g. faculty@institution.edu"
                   value={newCTForm.email}
                   onChange={(e) => setNewCTForm({ ...newCTForm, email: e.target.value })}
                   className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:bg-white"
@@ -3730,10 +4017,21 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
             </div>
 
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                promoteTeacherToClassTeacher(promoteForm.teacherId, promoteForm.assignedClassId || undefined);
-                setIsPromoteTeacherModalOpen(false);
+                if (isPromotingTeacher) return;
+                setIsPromotingTeacher(true);
+                try {
+                  const ok = await promoteTeacherToClassTeacher(
+                    promoteForm.teacherId,
+                    promoteForm.assignedClassId || undefined
+                  );
+                  if (ok) {
+                    setIsPromoteTeacherModalOpen(false);
+                  }
+                } finally {
+                  setIsPromotingTeacher(false);
+                }
               }}
               className="space-y-4 text-xs"
             >
@@ -3778,9 +4076,10 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                  disabled={isPromotingTeacher}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
                 >
-                  Confirm Promotion
+                  {isPromotingTeacher ? 'Promoting...' : 'Confirm Promotion'}
                 </button>
               </div>
             </form>
@@ -3826,7 +4125,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                   assignClassTeacherToClass(assigningCT.id, selectedClassIdToAssign);
                   setAssigningCT(null);
                 }}
-                className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold text-xs disabled:opacity-40"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors disabled:opacity-40 cursor-pointer"
               >
                 Save Assignment
               </button>
@@ -4045,7 +4344,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                   changeUserRole(changingRoleUser.id, newSelectedRole);
                   setChangingRoleUser(null);
                 }}
-                className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors cursor-pointer"
               >
                 Save Role Change
               </button>
@@ -4076,7 +4375,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                   toggleClassTeacherStatus(ctStatusConfirm.id);
                   setCtStatusConfirm(null);
                 }}
-                className="px-4 py-2 rounded-xl bg-black text-white font-bold"
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors cursor-pointer"
               >
                 Confirm
               </button>
@@ -4098,7 +4397,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                   </span>
                   <h3 className="text-lg font-black text-gray-900 mt-0.5">{inspectingClass.name}</h3>
                   <p className="text-xs text-gray-400">
-                    {inspectingClass.collegeName || 'Institutional Campus'} • AY {inspectingClass.academicYear}
+                    {academicConfig?.collegeName || inspectingClass.collegeName || 'Institution'} • AY {inspectingClass.academicYear}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -4163,7 +4462,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                         });
                       }
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1 transition-all"
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <Plus size={13} />
                     <span>{isAllottingSubject ? 'Cancel' : 'Allot Course'}</span>
@@ -4248,19 +4547,49 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                   </div>
                 )}
 
-                {/* Allotted Courses & Pending/Rejected Requests List */}
+                {/* Allotted Courses & Pending Reassignments List (1 row per classroom + subject) */}
                 <div className="overflow-y-auto max-h-[36vh] space-y-2 pr-1">
                   {(() => {
-                    const acceptedList = allSubjectAllocations.filter((a) => a.classroomId === inspectingClass.id);
-                    const pendingOrRejectedReqs = teachingRequests.filter(
-                      (r) =>
-                        r.classroomId === inspectingClass.id &&
-                        (r.status === 'pending' || r.status === 'rejected') &&
-                        !acceptedList.some(
-                          (a) => a.subjectId === r.subjectId && a.teacherId === r.teacherId
-                        )
-                    );
-                    if (acceptedList.length === 0 && pendingOrRejectedReqs.length === 0) {
+                    type GroupedAllotmentRow = {
+                      subjectId: string;
+                      subjectCode: string;
+                      subjectName: string;
+                      accepted?: (typeof allSubjectAllocations)[number];
+                      pending?: (typeof teachingRequests)[number];
+                    };
+                    const groupedMap = new Map<string, GroupedAllotmentRow>();
+
+                    for (const a of allSubjectAllocations) {
+                      if (a.classroomId !== inspectingClass.id) continue;
+                      if (!groupedMap.has(a.subjectId)) {
+                        groupedMap.set(a.subjectId, {
+                          subjectId: a.subjectId,
+                          subjectCode: a.subjectCode,
+                          subjectName: a.subjectName,
+                          accepted: a,
+                        });
+                      }
+                    }
+
+                    for (const r of teachingRequests) {
+                      if (r.classroomId !== inspectingClass.id || r.status !== 'pending') continue;
+                      const existing = groupedMap.get(r.subjectId);
+                      if (existing) {
+                        if (!existing.pending && (!existing.accepted || existing.accepted.teacherId !== r.teacherId)) {
+                          existing.pending = r;
+                        }
+                      } else {
+                        groupedMap.set(r.subjectId, {
+                          subjectId: r.subjectId,
+                          subjectCode: r.subjectCode,
+                          subjectName: r.subjectName,
+                          pending: r,
+                        });
+                      }
+                    }
+
+                    const groupedRows = Array.from(groupedMap.values());
+                    if (groupedRows.length === 0) {
                       return (
                         <div className="p-6 rounded-2xl bg-gray-50 border border-gray-100 text-center text-gray-400">
                           <BookOpen size={24} className="mx-auto mb-1 text-gray-300" />
@@ -4269,45 +4598,64 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                         </div>
                       );
                     }
-                    return (
-                      <>
-                        {acceptedList.map((allocation) => (
+
+                    return groupedRows.map((row) => {
+                      const { accepted, pending } = row;
+                      if (accepted) {
+                        return (
                           <div
-                            key={allocation.id}
+                            key={`${inspectingClass.id}_${row.subjectId}`}
                             className="p-3 rounded-xl bg-gray-50 border border-gray-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:border-gray-300 transition-colors"
                           >
-                            <div className="flex items-start gap-2.5">
+                            <div className="flex items-start gap-2.5 min-w-0">
                               <span className="font-mono text-[11px] font-black bg-blue-100/80 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-md shrink-0">
-                                {allocation.subjectCode}
+                                {row.subjectCode}
                               </span>
-                              <div>
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-black text-gray-900">{allocation.subjectName}</span>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs font-black text-gray-900">{row.subjectName}</span>
                                   <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800">
                                     Accepted
                                   </span>
+                                  {pending && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">
+                                      Pending Reassignment: {pending.teacherName}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-gray-500 flex items-center gap-1.5 mt-0.5">
                                   <UserCheck size={12} className="text-blue-600 shrink-0" />
-                                  <span className="font-bold text-gray-800">{allocation.teacherName}</span>
-                                  {allocation.teacherDepartment && (
-                                    <span className="text-gray-400">• {allocation.teacherDepartment}</span>
+                                  <span className="font-bold text-gray-800">{accepted.teacherName}</span>
+                                  {accepted.teacherDepartment && (
+                                    <span className="text-gray-400">• {accepted.teacherDepartment}</span>
                                   )}
                                 </div>
                               </div>
                             </div>
 
                             <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                              {pending && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    adminRemoveSubjectTeacher(inspectingClass.id, row.subjectId, pending.teacherId)
+                                  }
+                                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-amber-700 hover:bg-amber-100/70 transition-colors"
+                                  title={`Cancel pending reassignment to ${pending.teacherName}`}
+                                >
+                                  Cancel Pending
+                                </button>
+                              )}
                               <button
                                 onClick={() => {
                                   setReassigningSubject({
                                     classroomId: inspectingClass.id,
-                                    subjectId: allocation.subjectId,
-                                    subjectCode: allocation.subjectCode,
-                                    subjectName: allocation.subjectName,
-                                    currentTeacherId: allocation.teacherId
+                                    subjectId: row.subjectId,
+                                    subjectCode: row.subjectCode,
+                                    subjectName: row.subjectName,
+                                    currentTeacherId: accepted.teacherId
                                   });
-                                  setReassignTeacherId(allocation.teacherId);
+                                  setReassignTeacherId(pending?.teacherId || accepted.teacherId);
                                 }}
                                 className="px-2.5 py-1 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-100/70 transition-colors"
                               >
@@ -4317,10 +4665,10 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                                 onClick={() =>
                                   setTeacherRemoveConfirm({
                                     classroomId: inspectingClass.id,
-                                    subjectId: allocation.subjectId,
-                                    teacherId: allocation.teacherId,
-                                    subjectName: allocation.subjectName,
-                                    teacherName: allocation.teacherName
+                                    subjectId: row.subjectId,
+                                    teacherId: accepted.teacherId,
+                                    subjectName: row.subjectName,
+                                    teacherName: accepted.teacherName
                                   })
                                 }
                                 className="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
@@ -4330,73 +4678,60 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                               </button>
                             </div>
                           </div>
-                        ))}
-                        {pendingOrRejectedReqs.map((req) => (
-                          <div
-                            key={req.id}
-                            className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                              req.status === 'pending'
-                                ? 'bg-amber-50/50 border-amber-200'
-                                : 'bg-rose-50/50 border-rose-200'
-                            }`}
-                          >
-                            <div className="flex items-start gap-2.5">
-                              <span className="font-mono text-[11px] font-black bg-white text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md shrink-0">
-                                {req.subjectCode}
-                              </span>
-                              <div>
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs font-black text-gray-900">{req.subjectName}</span>
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
-                                      req.status === 'pending'
-                                        ? 'bg-amber-100 text-amber-800'
-                                        : 'bg-rose-100 text-rose-800'
-                                    }`}
-                                  >
-                                    {req.status === 'pending' ? 'Pending' : 'Rejected'}
-                                  </span>
-                                </div>
-                                <div className="text-[11px] text-gray-500 mt-0.5">
-                                  Faculty: <span className="font-bold text-gray-800">{req.teacherName}</span>
-                                  {req.responseNote && (
-                                    <span className="text-rose-600"> • {req.responseNote}</span>
-                                  )}
-                                </div>
+                        );
+                      }
+
+                      if (!pending) return null;
+                      return (
+                        <div
+                          key={`${inspectingClass.id}_${row.subjectId}`}
+                          className="p-3 rounded-xl border bg-amber-50/50 border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <span className="font-mono text-[11px] font-black bg-white text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md shrink-0">
+                              {row.subjectCode}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-black text-gray-900">{row.subjectName}</span>
+                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800">
+                                  Pending
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-gray-500 mt-0.5">
+                                Faculty: <span className="font-bold text-gray-800">{pending.teacherName}</span>
                               </div>
                             </div>
-
-                            <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
-                              <button
-                                onClick={() => {
-                                  setReassigningSubject({
-                                    classroomId: inspectingClass.id,
-                                    subjectId: req.subjectId,
-                                    subjectCode: req.subjectCode,
-                                    subjectName: req.subjectName,
-                                    currentTeacherId: req.teacherId
-                                  });
-                                  setReassignTeacherId(req.teacherId);
-                                }}
-                                className="px-2.5 py-1 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-100/70 transition-colors"
-                              >
-                                Reassign
-                              </button>
-                              {req.status === 'pending' && (
-                                <button
-                                  onClick={() =>
-                                    adminRemoveSubjectTeacher(inspectingClass.id, req.subjectId, req.teacherId)
-                                  }
-                                  className="px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-100/70 transition-colors"
-                                >
-                                  Cancel
-                                </button>
-                              )}
-                            </div>
                           </div>
-                        ))}
-                      </>
-                    );
+
+                          <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                            <button
+                              onClick={() => {
+                                setReassigningSubject({
+                                  classroomId: inspectingClass.id,
+                                  subjectId: row.subjectId,
+                                  subjectCode: row.subjectCode,
+                                  subjectName: row.subjectName,
+                                  currentTeacherId: pending.teacherId
+                                });
+                                setReassignTeacherId(pending.teacherId);
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-xs font-bold text-blue-700 hover:bg-blue-100/70 transition-colors"
+                            >
+                              Reassign
+                            </button>
+                            <button
+                              onClick={() =>
+                                adminRemoveSubjectTeacher(inspectingClass.id, row.subjectId, pending.teacherId)
+                              }
+                              className="px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-100/70 transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    });
                   })()}
                 </div>
               </div>
@@ -4605,7 +4940,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <button
                   type="submit"
                   disabled={isClassActionLoading}
-                  className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold flex items-center gap-1.5 disabled:opacity-50 transition-all"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {isClassActionLoading && <RefreshCw size={14} className="animate-spin" />}
                   <span>{editingClassroom ? 'Save Changes' : 'Create Classroom'}</span>
@@ -4777,7 +5112,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <button
                   type="submit"
                   disabled={isClassActionLoading}
-                  className="px-4 py-2 rounded-xl bg-black hover:bg-gray-800 text-white font-bold flex items-center gap-1.5 disabled:opacity-50 transition-all"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {isClassActionLoading && <RefreshCw size={14} className="animate-spin" />}
                   <span>Create Subject</span>
@@ -5032,11 +5367,12 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 }
                 setIsPromotingCohort(true);
                 try {
-                  await promoteClassroomStudents(
+                  const res = await promoteClassroomStudents(
                     promoteSourceClassId,
                     Number(promoteTargetSemester),
                     promoteTargetClassId || undefined
                   );
+                  if (res?.success === false || res?.error) return;
                   setIsPromoteCohortModalOpen(false);
                   setPromoteSourceClassId('');
                   setPromoteTargetClassId('');
@@ -5150,7 +5486,8 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 e.preventDefault();
                 setIsRollingOver(true);
                 try {
-                  await rolloverAcademicYear(rolloverTargetYear, rolloverSemesterType);
+                  const res = await rolloverAcademicYear(rolloverTargetYear, rolloverSemesterType);
+                  if (res && !res.success) return;
                   setIsRolloverModalOpen(false);
                 } finally {
                   setIsRollingOver(false);

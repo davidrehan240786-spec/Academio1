@@ -359,7 +359,7 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
               <button
                 type="button"
                 onClick={() => onOpenInspectAllot(classroom)}
-                className="px-3 py-1.5 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Sliders size={12} />
                 <span>Inspect & Allot</span>
@@ -613,23 +613,23 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
                 <span className="text-[10px] font-black text-blue-600 uppercase tracking-wider">
                   {classroom.name} • {classroom.department}
                 </span>
-                <h3 className="text-lg font-black text-gray-900">{selectedStudent.name}</h3>
-                <p className="text-xs text-gray-500 font-mono">
+                <h3 className="text-lg font-semibold text-slate-900">{selectedStudent.name}</h3>
+                <p className="text-xs text-slate-500 font-mono">
                   {selectedStudent.usn || 'USN Not Available'}
                 </p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-                <div className="text-[10px] font-bold text-gray-400 uppercase">Class Teacher</div>
-                <div className="font-bold text-gray-900 mt-0.5">
+              <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-200">
+                <div className="text-[11px] font-medium text-slate-500">Class Teacher</div>
+                <div className="font-semibold text-slate-900 mt-0.5">
                   {classroom.classTeacherName || 'Unassigned'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-                <div className="text-[10px] font-bold text-gray-400 uppercase">Overall Attendance</div>
-                <div className="font-black text-gray-900 mt-0.5">
+              <div className="p-3 rounded-xl bg-slate-50/70 border border-slate-200">
+                <div className="text-[11px] font-medium text-slate-500">Overall Attendance</div>
+                <div className="font-semibold font-mono tabular-nums text-slate-900 mt-0.5">
                   {selectedStudent.totalClassesHeld > 0
                     ? `${selectedStudent.overallAttendance}%`
                     : 'No records yet'}
@@ -638,11 +638,11 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h4 className="text-sm font-black text-gray-900">Allocated Subjects</h4>
-                <p className="text-[11px] text-gray-500">
+                <h4 className="text-sm font-semibold text-slate-900">Allocated Subjects</h4>
+                <p className="text-xs text-slate-500">
                   Select a subject to inspect date-wise attendance, IA marks, and assignments.
                 </p>
               </div>
@@ -652,11 +652,11 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
             </div>
 
             {classroomAllocations.length === 0 ? (
-              <div className="p-10 text-center text-xs text-gray-400 font-medium">
+              <div className="p-10 text-center text-xs text-slate-500 font-medium">
                 No records yet
               </div>
             ) : (
-              <div className="divide-y divide-gray-100">
+              <div className="divide-y divide-slate-100">
                 {classroomAllocations.map((alloc) => {
                   const att = getStudentSubjectAttendance(selectedStudent.id, alloc.subjectId);
                   const ia = getStudentSubjectIA(selectedStudent.id, alloc.subjectId);
@@ -666,24 +666,24 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
                       key={alloc.id}
                       type="button"
                       onClick={() => setSelectedAllocation(alloc)}
-                      className="w-full px-5 py-4 text-left hover:bg-gray-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
+                      className="w-full px-5 py-4 text-left hover:bg-slate-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer"
                     >
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                          <span className="font-mono text-[11px] font-semibold text-slate-800 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded">
                             {alloc.subjectCode}
                           </span>
-                          <span className="font-bold text-sm text-gray-900">{alloc.subjectName}</span>
+                          <span className="font-semibold text-sm text-slate-900">{alloc.subjectName}</span>
                         </div>
-                        <p className="text-[11px] text-gray-500">
-                          Faculty: <span className="font-semibold text-gray-700">{alloc.teacherName || 'Unassigned'}</span>
+                        <p className="text-xs text-slate-500">
+                          Faculty: <span className="font-medium text-slate-700">{alloc.teacherName || 'Unassigned'}</span>
                         </p>
                       </div>
 
                       <div className="flex items-center gap-4 text-xs shrink-0">
                         <div className="text-right">
-                          <div className="text-[10px] font-bold text-gray-400 uppercase">Attendance</div>
-                          <div className="font-black text-gray-900">
+                          <div className="text-[11px] font-medium text-slate-500">Attendance</div>
+                          <div className="font-semibold font-mono tabular-nums text-slate-900">
                             {att.pct !== null ? `${att.pct}%` : 'No records yet'}
                           </div>
                         </div>
@@ -721,12 +721,14 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
               </p>
             </div>
 
-            <div className="flex items-center gap-1 bg-gray-100/80 p-1 rounded-xl self-start sm:self-auto">
+            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap w-full sm:w-auto pb-1 sm:pb-0">
               <button
                 type="button"
                 onClick={() => setActiveTab('students')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                  activeTab === 'students' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+                className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  activeTab === 'students'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
                 <Users size={13} />
@@ -735,8 +737,10 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
               <button
                 type="button"
                 onClick={() => setActiveTab('subjects')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                  activeTab === 'subjects' ? 'bg-white text-black shadow-2xs' : 'text-gray-600 hover:text-black'
+                className={`shrink-0 min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  activeTab === 'subjects'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
                 <BookOpen size={13} />

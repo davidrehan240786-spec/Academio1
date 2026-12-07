@@ -170,6 +170,10 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ onBack }) 
       });
 
       if (success) {
+        setTitle('');
+        setContent('');
+        setCategory('General Notice');
+        setPriority('Normal');
         setIsPublishModalOpen(false);
       }
     } finally {
@@ -338,7 +342,7 @@ export const AnnouncementsView: React.FC<AnnouncementsViewProps> = ({ onBack }) 
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto space-y-3.5 pr-1">
+      <div className="flex-1 space-y-3.5">
         {/* Loading State */}
         {announcementsLoading && announcements.length === 0 && (
           <div className="p-12 text-center bg-white rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col items-center justify-center space-y-3">

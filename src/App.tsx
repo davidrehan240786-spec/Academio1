@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getInstitutionBranding } from './lib/institution';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Menu, 
@@ -153,7 +154,15 @@ const Navbar = ({ onEnterApp }: { onEnterApp: () => void }) => {
     <nav className={`sticky top-0 z-50 w-full transition-all duration-200 ${scrolled ? 'bg-white/90 backdrop-blur-md border-b border-gray-200 shadow-xs' : 'bg-white/70 backdrop-blur-xs'}`}>
       <div className="max-w-[1200px] mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
         <div className="flex items-center gap-6 lg:gap-8">
-          <a href="/" className="text-base sm:text-xl font-bold tracking-tighter flex items-center gap-2 uppercase shrink-0">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              setIsOpen(false);
+            }}
+            className="text-base sm:text-xl font-bold tracking-tighter flex items-center gap-2 uppercase shrink-0"
+          >
             <GraduationCap size={18} className="sm:w-5 sm:h-5 shrink-0 text-blue-600" /> Academio
           </a>
           <div className="hidden lg:flex items-center gap-1">
@@ -242,7 +251,7 @@ const Hero = ({ onEnterApp }: { onEnterApp: () => void }) => (
       <div>
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold mb-4 sm:mb-6">
           <Zap size={13} className="text-blue-600" />
-          <span>VTU Academic ERP Hub</span>
+          <span>Academic ERP Platform</span>
           <ChevronRight size={12} className="text-blue-400" />
         </div>
         <h1 className="text-3xl sm:text-5xl md:text-6xl font-bold mb-3 sm:mb-6 leading-[1.12] tracking-tight text-slate-900 text-balance">
@@ -267,7 +276,7 @@ const Hero = ({ onEnterApp }: { onEnterApp: () => void }) => (
         </div>
         <div className="flex items-center gap-2 mt-4 sm:mt-6 text-xs text-slate-500 font-medium">
           <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
-          <span>VTU 2022 Scheme · 4-Tier Role Workspaces</span>
+          <span>Configurable Academic Policy · 4-Tier Role Workspaces</span>
         </div>
       </div>
 
@@ -347,7 +356,7 @@ const Hero = ({ onEnterApp }: { onEnterApp: () => void }) => (
         <div className="mt-3 flex flex-wrap justify-center items-center gap-4 sm:gap-6 text-xs text-slate-500 font-medium">
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-            <span>VTU Guidelines</span>
+            <span>Configurable Rules</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
@@ -414,7 +423,7 @@ const HowItWorks = () => (
         },
         { 
           title: 'Attendance Forecast', 
-          desc: "Simulate future lecture attendance to ensure VTU 75% examination eligibility.",
+          desc: "Simulate future lecture attendance to ensure minimum attendance eligibility.",
           icon: <Clock className="h-5 w-5 text-indigo-600" />
         },
         { 
@@ -518,7 +527,7 @@ const Benefits = () => (
               </div>
             </div>
             <div className="flex flex-wrap gap-2 text-xs">
-              <span className="px-2.5 py-1 bg-white border border-slate-200 rounded-md font-medium text-slate-700">75% Min VTU</span>
+              <span className="px-2.5 py-1 bg-white border border-slate-200 rounded-md font-medium text-slate-700">75% Min Policy</span>
               <span className="px-2.5 py-1 bg-white border border-slate-200 rounded-md font-mono font-semibold text-slate-900">82.0% Current</span>
               <span className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-md font-mono font-semibold text-emerald-800">85.0% Projected</span>
             </div>
@@ -609,6 +618,11 @@ const FinalCTA = ({ onEnterApp }: { onEnterApp: () => void }) => (
 );
 
 const Footer = () => {
+  const { academicConfig } = useApp();
+  const currentYear = new Date().getFullYear();
+  const contactEmail = academicConfig?.contactEmail?.trim();
+  const contactPhone = academicConfig?.contactPhone?.trim();
+
   const handleFooterLink = (e: React.MouseEvent<HTMLAnchorElement>, label: string) => {
     e.preventDefault();
     let targetId = '';
@@ -632,12 +646,37 @@ const Footer = () => {
   };
 
   return (
-    <footer className="py-4 sm:py-12 border-t border-gray-100 bg-white">
-      <div className="max-w-[1200px] mx-auto px-3.5 sm:px-6 flex flex-col md:flex-row justify-between items-center gap-2.5 sm:gap-6 text-center md:text-left">
-        <div className="flex items-center gap-2 text-xs sm:text-sm font-bold uppercase tracking-tighter">
-          <GraduationCap size={15} /> Academio
+    <footer className="py-5 sm:py-12 border-t border-gray-100 bg-white">
+      <div className="max-w-[1200px] mx-auto px-3.5 sm:px-6 flex flex-col md:flex-row justify-between items-center gap-3 sm:gap-6 text-center md:text-left">
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="flex items-center gap-2 text-xs sm:text-sm font-bold uppercase tracking-tighter text-gray-900 hover:text-blue-600 transition-colors"
+        >
+          <GraduationCap size={15} className="text-blue-600" /> Academio
+        </a>
+        <div className="space-y-1">
+          <p className="text-[10px] sm:text-xs text-gray-400 font-medium tracking-tight">
+            © {currentYear} Academio{academicConfig?.collegeName ? ` — ${academicConfig.collegeName}` : ' — Academic ERP'}.
+          </p>
+          {(contactEmail || contactPhone) && (
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 text-[10px] sm:text-[11px] text-gray-500">
+              {contactEmail && (
+                <a href={`mailto:${contactEmail}`} className="hover:text-blue-600 underline-offset-2 hover:underline">
+                  {contactEmail}
+                </a>
+              )}
+              {contactPhone && (
+                <a href={`tel:${contactPhone.replace(/[^\d+]/g, '')}`} className="hover:text-blue-600 underline-offset-2 hover:underline font-mono">
+                  {contactPhone}
+                </a>
+              )}
+            </div>
+          )}
         </div>
-        <p className="text-[10px] sm:text-xs text-gray-400 font-medium tracking-tight">© 2026 Academio — Jain College of Engineering and Technology, Hubli (JCET). VTU BE CSE Academic Hub.</p>
         <div className="flex flex-wrap justify-center gap-2.5 sm:gap-6">
           {['Overview', 'Features', 'Roles', 'Guidelines'].map(l => (
             <a
@@ -679,8 +718,48 @@ const LandingPage = ({ onEnterApp }: { onEnterApp: () => void }) => (
 
 // --- Main App ---
 
+const KNOWN_APP_PATHS = new Set(['/', '/login', '/dashboard', '/portal']);
+
+function normalizeRoutePath(pathname: string): string {
+  if (!pathname || pathname === '/') return '/';
+  const trimmed = pathname.replace(/\/+$/, '').toLowerCase();
+  return trimmed || '/';
+}
+
+const NotFoundPage = ({ isLoggedIn, onReturn }: { isLoggedIn: boolean; onReturn: () => void }) => (
+  <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-4 sm:p-6 font-sans text-slate-900">
+    <div className="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-xl text-center space-y-5">
+      <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center mx-auto">
+        <GraduationCap size={28} />
+      </div>
+      <div className="space-y-1.5">
+        <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200">
+          404 — Page Not Found
+        </span>
+        <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900">
+          We couldn&apos;t find that page
+        </h1>
+        <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+          The route you requested does not exist or may have moved inside the Academio portal.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onReturn}
+        className="w-full py-2.5 px-4 rounded-xl bg-black hover:bg-slate-800 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+      >
+        <ArrowRight size={14} />
+        <span>{isLoggedIn ? 'Return to Dashboard' : 'Return to Academio Home'}</span>
+      </button>
+    </div>
+  </div>
+);
+
 function AppContent() {
-  const { currentUser, logout, isSupabaseConfigured, isAuthLoading, profileError, refreshCurrentUserProfile, isPasswordRecovery, mustChangePassword } = useApp();
+  const { currentUser, currentRole, currentPage, academicConfig, logout, isSupabaseConfigured, isAuthLoading, profileError, refreshCurrentUserProfile, isPasswordRecovery, mustChangePassword } = useApp();
+  const [routePath, setRoutePath] = useState<string>(() =>
+    typeof window !== 'undefined' ? normalizeRoutePath(window.location.pathname) : '/'
+  );
   const [view, setView] = useState<'landing' | 'login' | 'dashboard'>(
     isSupabaseConfigured ? (currentUser ? 'dashboard' : 'login') : 'login'
   );
@@ -688,6 +767,15 @@ function AppContent() {
   const [isRefreshingSuspendedStatus, setIsRefreshingSuspendedStatus] = useState(false);
 
   const isLoggedIn = isSupabaseConfigured ? Boolean(currentUser) : isDemoLoggedIn;
+  const isNotFound = !KNOWN_APP_PATHS.has(routePath);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoutePath(normalizeRoutePath(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Reset scroll to top when view changes
   useEffect(() => {
@@ -696,7 +784,7 @@ function AppContent() {
       left: 0,
       behavior: 'instant'
     });
-  }, [view]);
+  }, [view, isNotFound]);
 
   // Keep routing strictly in sync with Supabase auth state
   useEffect(() => {
@@ -710,6 +798,48 @@ function AppContent() {
       }
     }
   }, [currentUser, isSupabaseConfigured, isAuthLoading, isPasswordRecovery, mustChangePassword]);
+
+  const forcePasswordScreen = isSupabaseConfigured && (isPasswordRecovery || mustChangePassword);
+  const effectiveView: 'landing' | 'login' | 'dashboard' = forcePasswordScreen ? 'login' : view;
+
+  useEffect(() => {
+    const roleLabel =
+      currentRole === 'admin'
+        ? 'Admin'
+        : currentRole === 'class_teacher'
+        ? 'Class Teacher'
+        : currentRole === 'teacher'
+        ? 'Subject Teacher'
+        : 'Student';
+    const pageLabel = currentPage
+      .split('-')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+
+    const instBranding = getInstitutionBranding(academicConfig);
+    let nextTitle = academicConfig?.collegeName
+      ? `Academio — ${instBranding.institutionName}`
+      : 'Academio — Academic ERP';
+    let nextDesc =
+      'Academio Academic ERP: Centralized academic tracking, attendance forecasting, internal assessment monitoring, and explainable early alerts.';
+
+    if (isNotFound) {
+      nextTitle = '404 Page Not Found | Academio';
+      nextDesc = 'The requested Academio page could not be found.';
+    } else if (effectiveView === 'login') {
+      nextTitle = 'Sign In | Academio';
+      nextDesc = 'Sign in to the Academio Academic ERP portal for students, faculty, class teachers, and administrators.';
+    } else if (effectiveView === 'dashboard') {
+      nextTitle = `${pageLabel} — ${roleLabel} | Academio`;
+      nextDesc = `Academio ${roleLabel} workspace: ${pageLabel} for attendance, internal assessments, and academic monitoring.`;
+    }
+
+    document.title = nextTitle;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute('content', nextDesc);
+    }
+  }, [effectiveView, isNotFound, currentRole, currentPage, academicConfig]);
 
   const handleLogout = async () => {
     await logout();
@@ -829,8 +959,22 @@ function AppContent() {
     );
   }
 
-  const forcePasswordScreen = isSupabaseConfigured && (isPasswordRecovery || mustChangePassword);
-  const effectiveView: 'landing' | 'login' | 'dashboard' = forcePasswordScreen ? 'login' : view;
+  if (isNotFound) {
+    return (
+      <NotFoundPage
+        isLoggedIn={isLoggedIn}
+        onReturn={() => {
+          try {
+            window.history.pushState(null, '', '/');
+          } catch {
+            // ignore
+          }
+          setRoutePath('/');
+          setView(isLoggedIn ? 'dashboard' : 'landing');
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -873,7 +1017,7 @@ function AppContent() {
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.5, ease: "easeOut" }}
-            className="h-screen w-full overflow-hidden"
+            className="min-h-screen w-full max-w-full overflow-x-clip"
           >
             {isLoggedIn ? (
               <Dashboard 

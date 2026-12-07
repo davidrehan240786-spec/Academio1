@@ -33,6 +33,8 @@ export const TestimonialsColumn = (props: {
                       height={40}
                       src={image}
                       alt={name}
+                      loading="lazy"
+                      decoding="async"
                       className="h-7 w-7 sm:h-10 sm:w-10 rounded-full grayscale object-cover shrink-0"
                       referrerPolicy="no-referrer"
                     />

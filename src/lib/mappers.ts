@@ -16,6 +16,7 @@
  * eventually fall back gracefully or be extended via additional queries.
  */
 
+import { inferDepartmentFromClassroomName, normalizeDepartment, normalizeSemester } from '../constants/departments.ts';
 import type {
   ProfileRow,
   ClassroomRow,
@@ -25,7 +26,6 @@ import type {
   IAMarkRow,
   AssignmentMarkRow,
   AuditLogRow,
-  CorrectionRequestRow,
   AcademicConfigRow,
   AnnouncementRow,
   NotificationRow,
@@ -47,7 +47,6 @@ import type {
   StudentJoinRequest,
   TimetableEntry,
   AuditLogItem,
-  CorrectionRequest,
   AcademicConfig,
   Announcement,
   InAppNotification,
@@ -81,7 +80,7 @@ export function profileToUserAccount(profile: ProfileRow): UserAccount {
     email: '',              // Not stored in profiles; comes from auth.users
     identifier: profile.usn || profile.id.slice(0, 8).toUpperCase(), // Official USN or friendly ID
     role: dbRoleToFrontend(profile.role),
-    department: profile.department || '',
+    department: (profile.department && normalizeDepartment(profile.department).canonical) || profile.department || '',
     status: statusVal === 'suspended' ? 'suspended' : statusVal === 'inactive' ? 'inactive' : 'active',
     lastLogin: profile.updated_at ? new Date(profile.updated_at).toLocaleString('en-IN') : 'Recent',
     createdAt: profile.created_at.split('T')[0],
@@ -100,10 +99,10 @@ export function classroomToClassSection(
   return {
     id: classroom.id,
     collegeId: classroom.college_id || 'col-1',
-    collegeName: 'Jain College of Engineering and Technology, Hubli',
+    collegeName: 'Institution',
     name: classroom.name,
-    semester: Number(classroom.semester) || 0,
-    department: 'Computer Science & Engineering',
+    semester: normalizeSemester(classroom.semester) ?? (Number(classroom.semester) || 0),
+    department: inferDepartmentFromClassroomName(classroom.name) || 'Computer Science & Engineering (CSE)',
     section: classroom.section,
     totalStudents: 0,       // Computed separately via student_enrollments count
     classTeacherId,
@@ -149,9 +148,10 @@ export function profileToStudent(
   }
 ): Student {
   const finalUsn = profile.usn?.trim() || '';
-  const parsedClassSem = classSemester ? Number(classSemester) : 0;
-  const resolvedSemester = (profile.semester && profile.semester > 0)
-    ? profile.semester
+  const normalizedProfileSem = normalizeSemester(profile.semester);
+  const parsedClassSem = normalizeSemester(classSemester) ?? (classSemester ? Number(classSemester) : 0);
+  const resolvedSemester = (normalizedProfileSem && normalizedProfileSem > 0)
+    ? normalizedProfileSem
     : (parsedClassSem > 0 ? parsedClassSem : 0);
 
   return {
@@ -165,7 +165,7 @@ export function profileToStudent(
     classId: classroomId,
     className: classroomName,
     semester: resolvedSemester,
-    branch: profile.department || '',
+    branch: (profile.department && normalizeDepartment(profile.department).canonical) || profile.department || '',
     section: profile.section || undefined,
     overallAttendance: stats?.overallAttendance ?? 0,
     totalClassesAttended: stats?.totalClassesAttended ?? 0,
@@ -198,7 +198,7 @@ export function profileToClassTeacher(
     phone: '',
     collegeId: 'col-1',
     collegeName: profile.college || '',
-    department: profile.department || '',
+    department: (profile.department && normalizeDepartment(profile.department).canonical) || profile.department || '',
     assignedClass,
     assignedClassId,
     totalStudents: 0,
@@ -220,7 +220,7 @@ export function profileToSubjectTeacher(
     phone: '',
     collegeId: 'col-1',
     collegeName: profile.college || '',
-    department: profile.department || '',
+    department: (profile.department && normalizeDepartment(profile.department).canonical) || profile.department || '',
     assignedSubjects,
     status: (profile.status === 'suspended' || profile.status === 'inactive') ? 'inactive' : 'active',
     avatar: profile.avatar_url ?? undefined,
@@ -341,38 +341,6 @@ export function auditLogRowToItem(row: AuditLogRow): AuditLogItem {
   };
 }
 
-// ─── Correction Request Mapping ───────────────────────────────────────────────
-
-export function dbCorrectionRequestToFrontend(
-  row: CorrectionRequestRow & {
-    subjects?: { id?: string; code?: string; name?: string } | null;
-    classrooms?: { id?: string; name?: string } | null;
-    profiles?: { id?: string; display_name?: string; usn?: string } | null;
-  }
-): CorrectionRequest {
-  return {
-    id: row.id,
-    studentId: row.student_id,
-    studentUsn: row.profiles?.usn || '',
-    studentName: row.profiles?.display_name || 'Student',
-    classId: row.classroom_id,
-    className: row.classrooms?.name || 'Classroom',
-    subjectId: row.subject_id,
-    subjectCode: row.subjects?.code || '',
-    subjectName: row.subjects?.name || '',
-    type: row.request_type,
-    itemReference: row.item_reference || undefined,
-    details: row.reason,
-    requestedValue: row.requested_value,
-    originalValue: row.original_value,
-    status: row.status,
-    date: row.created_at ? new Date(row.created_at).toISOString().split('T')[0] : '',
-    resolutionNote: row.resolution_note || undefined,
-    reviewedBy: row.reviewed_by || undefined,
-    reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString().split('T')[0] : undefined,
-  };
-}
-
 // ─── AcademicConfig Mappers ───────────────────────────────────────────────────
 
 export function dbAcademicConfigToFrontend(row: AcademicConfigRow): AcademicConfig {
@@ -385,11 +353,14 @@ export function dbAcademicConfigToFrontend(row: AcademicConfigRow): AcademicConf
     semesterType: row.semester_type,
     alertEvaluationFrequency: row.alert_evaluation_frequency,
     autoNotifyMentors: row.auto_notify_mentors,
-    collegeName: row.college_name,
-    collegeCode: row.college_code,
-    affiliation: row.affiliation,
-    contactEmail: row.contact_email,
-    contactPhone: row.contact_phone,
+    collegeName: row.college_name || undefined,
+    collegeCode: row.college_code || undefined,
+    affiliation: row.affiliation || undefined,
+    programLabel: row.program_label || undefined,
+    logoUrl: row.logo_url || undefined,
+    address: row.address || undefined,
+    contactEmail: row.contact_email || undefined,
+    contactPhone: row.contact_phone || undefined,
     departments: row.departments,
   };
 }
@@ -406,9 +377,12 @@ export function frontendAcademicConfigToDb(config: Partial<AcademicConfig>): Par
   if (config.autoNotifyMentors !== undefined) row.auto_notify_mentors = config.autoNotifyMentors;
   if (config.collegeName !== undefined) row.college_name = config.collegeName;
   if (config.collegeCode !== undefined) row.college_code = config.collegeCode;
-  if (config.affiliation !== undefined) row.affiliation = config.affiliation;
-  if (config.contactEmail !== undefined) row.contact_email = config.contactEmail;
-  if (config.contactPhone !== undefined) row.contact_phone = config.contactPhone;
+  if (config.affiliation !== undefined) row.affiliation = config.affiliation || null;
+  if (config.programLabel !== undefined) row.program_label = config.programLabel || null;
+  if (config.logoUrl !== undefined) row.logo_url = config.logoUrl || null;
+  if (config.address !== undefined) row.address = config.address || null;
+  if (config.contactEmail !== undefined) row.contact_email = config.contactEmail || null;
+  if (config.contactPhone !== undefined) row.contact_phone = config.contactPhone || null;
   if (config.departments !== undefined) row.departments = config.departments;
   return row;
 }

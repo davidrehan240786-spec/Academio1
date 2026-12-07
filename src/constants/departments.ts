@@ -44,9 +44,184 @@ const CODE_TO_CANONICAL: Record<string, string> = {
   OTHERS: 'Others',
 };
 
+const ALIAS_TO_CANONICAL: Record<string, string> = {
+  // Computer Science & Engineering
+  cse: 'Computer Science & Engineering (CSE)',
+  cs: 'Computer Science & Engineering (CSE)',
+  'comp sci': 'Computer Science & Engineering (CSE)',
+  'computer science': 'Computer Science & Engineering (CSE)',
+  'computer science engineering': 'Computer Science & Engineering (CSE)',
+  'computer science and engineering': 'Computer Science & Engineering (CSE)',
+  'computer science engineering cse': 'Computer Science & Engineering (CSE)',
+  'computer science and engineering cse': 'Computer Science & Engineering (CSE)',
+  // Information Science & Engineering
+  ise: 'Information Science & Engineering (ISE)',
+  is: 'Information Science & Engineering (ISE)',
+  'info science': 'Information Science & Engineering (ISE)',
+  'information science': 'Information Science & Engineering (ISE)',
+  'information science engineering': 'Information Science & Engineering (ISE)',
+  'information science and engineering': 'Information Science & Engineering (ISE)',
+  'information science engineering ise': 'Information Science & Engineering (ISE)',
+  'information science and engineering ise': 'Information Science & Engineering (ISE)',
+  // Electronics & Communication Engineering
+  ece: 'Electronics & Communication Engineering (ECE)',
+  ec: 'Electronics & Communication Engineering (ECE)',
+  electronics: 'Electronics & Communication Engineering (ECE)',
+  'electronics communication': 'Electronics & Communication Engineering (ECE)',
+  'electronics and communication': 'Electronics & Communication Engineering (ECE)',
+  'electronics communication engineering': 'Electronics & Communication Engineering (ECE)',
+  'electronics and communication engineering': 'Electronics & Communication Engineering (ECE)',
+  'electronics and communication engineering ece': 'Electronics & Communication Engineering (ECE)',
+  // Artificial Intelligence & Machine Learning
+  aiml: 'Artificial Intelligence & Machine Learning (AIML)',
+  'ai ml': 'Artificial Intelligence & Machine Learning (AIML)',
+  'ai and ml': 'Artificial Intelligence & Machine Learning (AIML)',
+  'artificial intelligence': 'Artificial Intelligence & Machine Learning (AIML)',
+  'artificial intelligence machine learning': 'Artificial Intelligence & Machine Learning (AIML)',
+  'artificial intelligence and machine learning': 'Artificial Intelligence & Machine Learning (AIML)',
+  'artificial intelligence and machine learning aiml': 'Artificial Intelligence & Machine Learning (AIML)',
+  // Electrical & Electronics Engineering
+  eee: 'Electrical & Electronics Engineering (EEE)',
+  ee: 'Electrical & Electronics Engineering (EEE)',
+  electrical: 'Electrical & Electronics Engineering (EEE)',
+  'electrical and electronics': 'Electrical & Electronics Engineering (EEE)',
+  'electrical electronics engineering': 'Electrical & Electronics Engineering (EEE)',
+  'electrical and electronics engineering': 'Electrical & Electronics Engineering (EEE)',
+  'electrical and electronics engineering eee': 'Electrical & Electronics Engineering (EEE)',
+  // Mechanical Engineering
+  me: 'Mechanical Engineering (ME)',
+  mech: 'Mechanical Engineering (ME)',
+  mechanical: 'Mechanical Engineering (ME)',
+  'mechanical engineering': 'Mechanical Engineering (ME)',
+  'mechanical engineering me': 'Mechanical Engineering (ME)',
+  // Civil Engineering
+  ce: 'Civil Engineering (CE)',
+  civil: 'Civil Engineering (CE)',
+  'civil engineering': 'Civil Engineering (CE)',
+  'civil engineering ce': 'Civil Engineering (CE)',
+};
+
+function cleanDepartmentKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[().,/_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeDepartment(
+  raw: string | undefined | null,
+  configuredDepartments?: string[] | null
+): { canonical: string | null; isKnown: boolean } {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return { canonical: null, isKnown: false };
+
+  const key = cleanDepartmentKey(trimmed);
+  if (ALIAS_TO_CANONICAL[key]) {
+    return { canonical: ALIAS_TO_CANONICAL[key], isKnown: true };
+  }
+
+  const upper = trimmed.toUpperCase();
+  if (CODE_TO_CANONICAL[upper] && CODE_TO_CANONICAL[upper] !== 'Others') {
+    return { canonical: CODE_TO_CANONICAL[upper], isKnown: true };
+  }
+
+  if (configuredDepartments && configuredDepartments.length > 0) {
+    for (const dept of configuredDepartments) {
+      const resolved = resolveDepartmentOption(dept);
+      if (resolved && resolved !== 'Others' && cleanDepartmentKey(resolved) === key) {
+        return { canonical: resolved, isKnown: true };
+      }
+    }
+  }
+
+  return { canonical: null, isKnown: false };
+}
+
+export function normalizeSemester(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    if (Number.isInteger(raw) && raw >= 1 && raw <= 12) return raw;
+    return null;
+  }
+  const str = String(raw ?? '').trim();
+  if (!str) return null;
+  const match = str.match(/^(?:sem(?:ester)?\s*|s)?0*(\d{1,2})(?:st|nd|rd|th)?(?:\s*sem(?:ester)?)?$/i);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 12) return parsed;
+  return null;
+}
+
+export function normalizeSectionCode(raw: string | undefined | null): string {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/^(?:sec(?:tion)?\s*[-:]?\s*)/i, '')
+    .trim()
+    .toUpperCase();
+  return cleaned;
+}
+
+export function resolveClassroomForImport<
+  T extends { id: string; name: string; semester: number; section: string; department?: string | null }
+>(
+  classes: T[],
+  canonicalDepartment: string | null,
+  semester: number | null,
+  rawSection: string | undefined | null
+): { classroom: T | null; error?: string } {
+  const sectionTrimmed = (rawSection || '').trim();
+  const normalizedSec = normalizeSectionCode(sectionTrimmed);
+
+  if (!sectionTrimmed) {
+    return { classroom: null, error: 'Section or classroom name is required' };
+  }
+  if (!canonicalDepartment) {
+    return { classroom: null, error: 'Valid canonical department required to resolve classroom' };
+  }
+  if (!semester) {
+    return { classroom: null, error: 'Valid semester (1–12) required to resolve classroom' };
+  }
+
+  const deptSemMatches = classes.filter((c) => {
+    if (Number(c.semester) !== semester) return false;
+    const inferred = inferDepartmentFromClassroomName(c.name);
+    if (inferred) {
+      return doesDepartmentMatch(inferred, canonicalDepartment, c.name);
+    }
+    return doesDepartmentMatch(c.department, canonicalDepartment, c.name);
+  });
+
+  const exactMatch = deptSemMatches.find(
+    (c) =>
+      normalizeSectionCode(c.section) === normalizedSec ||
+      c.name.trim().toLowerCase() === sectionTrimmed.toLowerCase()
+  );
+
+  if (exactMatch) {
+    return { classroom: exactMatch };
+  }
+
+  // Fallback: match by exact classroom name if unique across college
+  const nameMatches = classes.filter(
+    (c) => c.name.trim().toLowerCase() === sectionTrimmed.toLowerCase()
+  );
+  if (nameMatches.length === 1 && Number(nameMatches[0].semester) === semester) {
+    return { classroom: nameMatches[0] };
+  }
+
+  return {
+    classroom: null,
+    error: `No classroom found for ${canonicalDepartment}, Sem ${semester}, Section "${sectionTrimmed}"`,
+  };
+}
+
 export function resolveDepartmentOption(value: string): string {
   const trimmed = (value || '').trim();
   if (!trimmed) return '';
+  const { canonical, isKnown } = normalizeDepartment(trimmed);
+  if (isKnown && canonical) return canonical;
   const upper = trimmed.toUpperCase();
   return CODE_TO_CANONICAL[upper] || trimmed;
 }

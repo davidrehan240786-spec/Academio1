@@ -234,7 +234,7 @@ export function buildAutomatedNotifications(
         newNotifs.push({
           recipientId: metric.studentId,
           title: `Attendance Warning: ${subject?.code || 'Course'}`,
-          message: `Your current attendance is ${metric.percentage}% (${metric.attended}/${metric.conducted} classes). Attend upcoming lectures to stay above the 75% VTU threshold.`,
+          message: `Your current attendance is ${metric.percentage}% (${metric.attended}/${metric.conducted} classes). Attend upcoming lectures to stay above the 75% minimum attendance threshold.`,
           type: 'attendance_warning',
           severity: 'high',
           classroomId,

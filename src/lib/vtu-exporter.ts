@@ -60,7 +60,7 @@ export function exportVTUFormAToExcel(data: VTUFormAData, filename?: string): vo
   // 1. Header Information
   lines.push(`"${data.collegeName.replace(/"/g, '""')}"`);
   lines.push(`"DEPARTMENT OF ${data.departmentName.toUpperCase()}"`);
-  lines.push(`"VTU FORM - A: CONSOLIDATED ATTENDANCE REGISTER"`);
+  lines.push(`"CONSOLIDATED ATTENDANCE REGISTER"`);
   lines.push(`"Academic Year: ${data.academicYear}","Semester: ${data.semester}","Section: ${data.section}","Date: ${data.generatedDate}"`);
   lines.push(''); // Blank separator
 
@@ -74,7 +74,7 @@ export function exportVTUFormAToExcel(data: VTUFormAData, filename?: string): vo
     '"Total Attended"',
     '"Total Classes"',
     '"Overall Attendance %"',
-    '"VTU Exam Eligibility Status"'
+    '"Exam Eligibility Status"'
   ].join(','));
 
   // 3. Table Rows
@@ -114,7 +114,7 @@ export function exportVTUFormAToExcel(data: VTUFormAData, filename?: string): vo
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);
-  link.setAttribute('download', filename || `VTU_Form_A_${data.className.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}.csv`);
+  link.setAttribute('download', filename || `Attendance_Register_${data.className.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -127,7 +127,7 @@ export function exportVTUFormAToExcel(data: VTUFormAData, filename?: string): vo
 export function printVTUFormAPDF(data: VTUFormAData): void {
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
-    alert('Please allow popups to view and print VTU Form A.');
+    alert('Please allow popups to view and print the Consolidated Attendance Register.');
     return;
   }
 
@@ -175,7 +175,7 @@ export function printVTUFormAPDF(data: VTUFormAData): void {
     <!DOCTYPE html>
     <html>
       <head>
-        <title>VTU Form A — ${data.className}</title>
+        <title>Attendance Register — ${data.className}</title>
         <style>
           @page { size: A4 landscape; margin: 12mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #111; margin: 0; padding: 10px; }
@@ -202,7 +202,7 @@ export function printVTUFormAPDF(data: VTUFormAData): void {
         <div class="header">
           <h1>${data.collegeName}</h1>
           <h2>DEPARTMENT OF ${data.departmentName.toUpperCase()}</h2>
-          <h3>VTU FORM - A: CONSOLIDATED SEMESTER ATTENDANCE REGISTER</h3>
+          <h3>CONSOLIDATED SEMESTER ATTENDANCE REGISTER</h3>
         </div>
 
         <div class="meta-bar">
@@ -221,7 +221,7 @@ export function printVTUFormAPDF(data: VTUFormAData): void {
               ${subHeaders}
               <th style="border: 1px solid #111; padding: 6px 4px; font-size: 10px; width: 65px;">Total Conducted</th>
               <th style="border: 1px solid #111; padding: 6px 4px; font-size: 10px; width: 55px;">Overall %</th>
-              <th style="border: 1px solid #111; padding: 6px 4px; font-size: 9px; width: 85px;">VTU Status</th>
+              <th style="border: 1px solid #111; padding: 6px 4px; font-size: 9px; width: 85px;">Eligibility</th>
             </tr>
           </thead>
           <tbody>
