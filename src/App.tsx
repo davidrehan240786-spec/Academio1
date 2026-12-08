@@ -761,9 +761,11 @@ function AppContent() {
   const [routePath, setRoutePath] = useState<string>(() =>
     typeof window !== 'undefined' ? normalizeRoutePath(window.location.pathname) : '/'
   );
-  const [view, setView] = useState<'landing' | 'login' | 'dashboard'>(
-    isSupabaseConfigured ? (currentUser ? 'dashboard' : 'login') : 'login'
-  );
+  const [view, setView] = useState<'landing' | 'login' | 'dashboard'>(() => {
+    if (isSupabaseConfigured && currentUser) return 'dashboard';
+    if (routePath === '/login') return 'login';
+    return 'landing';
+  });
   const [isDemoLoggedIn, setIsDemoLoggedIn] = useState<boolean>(false);
   const [isRefreshingSuspendedStatus, setIsRefreshingSuspendedStatus] = useState(false);
 
@@ -795,7 +797,7 @@ function AppContent() {
       } else if (currentUser) {
         setView('dashboard');
       } else if (!isAuthLoading) {
-        setView('login');
+        setView((prev) => (prev === 'dashboard' ? 'landing' : prev));
       }
     }
   }, [currentUser, isSupabaseConfigured, isAuthLoading, isPasswordRecovery, mustChangePassword]);

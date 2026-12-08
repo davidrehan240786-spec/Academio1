@@ -601,7 +601,11 @@ if (fs.existsSync(appContextPath)) {
 if (fs.existsSync(appTsxPath)) {
   const appCode = fs.readFileSync(appTsxPath, 'utf8');
   assert(appCode.includes('const [isDemoLoggedIn, setIsDemoLoggedIn] = useState<boolean>(false)'), 'App.tsx initializes isDemoLoggedIn to false');
-  assert(appCode.includes("isSupabaseConfigured ? (currentUser ? 'dashboard' : 'login') : 'login'"), 'App.tsx defaults view to login when not authenticated');
+  assert(
+    appCode.includes("if (isSupabaseConfigured && currentUser) return 'dashboard';") &&
+      appCode.includes("return 'landing';"),
+    'App.tsx defaults view to landing (not dashboard) when not authenticated'
+  );
 }
 
 if (fs.existsSync(authPath)) {
