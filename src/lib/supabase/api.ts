@@ -1033,8 +1033,26 @@ export async function respondToJoinRequest(
   return ok(undefined);
 }
 
-/** List pending join requests for classrooms the class teacher manages. */
-export async function listJoinRequests(classroomId?: string): Promise<Result<JoinRequestRow[]>> {
+export interface HydratedJoinRequestRow extends JoinRequestRow {
+  classroom_name?: string | null;
+  student_name?: string | null;
+  student_email?: string | null;
+  student_usn?: string | null;
+  student_phone?: string | null;
+  student_department?: string | null;
+  student_semester?: number | null;
+  student_section?: string | null;
+}
+
+/** List pending join requests for classrooms the class teacher manages (hydrated via RPC when available). */
+export async function listJoinRequests(classroomId?: string): Promise<Result<HydratedJoinRequestRow[]>> {
+  const { data: rpcData, error: rpcError } = await (supabase.rpc as any)('list_classroom_join_requests', {
+    p_classroom_id: classroomId ?? null,
+  });
+  if (!rpcError && Array.isArray(rpcData)) {
+    return ok(rpcData as HydratedJoinRequestRow[]);
+  }
+
   let query = supabase
     .from('join_requests')
     .select('id, classroom_id, student_id, status, requested_at, responded_at')
@@ -1042,7 +1060,7 @@ export async function listJoinRequests(classroomId?: string): Promise<Result<Joi
   if (classroomId) query = query.eq('classroom_id', classroomId);
   const { data, error } = await query;
   if (error) return fail(error.message);
-  return ok((data ?? []) as JoinRequestRow[]);
+  return ok((data ?? []) as HydratedJoinRequestRow[]);
 }
 
 /** List the current student's own join requests. */

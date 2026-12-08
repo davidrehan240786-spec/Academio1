@@ -230,21 +230,30 @@ export function profileToSubjectTeacher(
 // ─── JoinRequest → StudentJoinRequest ────────────────────────────────────────
 
 export function joinRequestToStudentJoinRequest(
-  row: JoinRequestRow,
+  row: JoinRequestRow & {
+    student_name?: string | null;
+    student_email?: string | null;
+    student_usn?: string | null;
+    student_phone?: string | null;
+    student_department?: string | null;
+    student_semester?: number | null;
+    student_section?: string | null;
+  },
   studentName = 'Student',
-  classroomName = 'Classroom',
+  _classroomName = 'Classroom',
   studentUsn = '',
-  profile?: ProfileRow
+  profile?: ProfileRow,
+  studentEmail = ''
 ): StudentJoinRequest {
   return {
     id: row.id,
-    studentName: profile?.display_name || studentName,
-    usn: profile?.usn || studentUsn,
-    email: '',
-    phone: profile?.phone || '',
-    branch: profile?.department || 'Department Unassigned',
-    semester: profile?.semester || 0,
-    section: profile?.section || '',
+    studentName: profile?.display_name || row.student_name || studentName,
+    usn: profile?.usn || row.student_usn || studentUsn,
+    email: studentEmail || row.student_email || '',
+    phone: profile?.phone || row.student_phone || '',
+    branch: profile?.department || row.student_department || 'Department Unassigned',
+    semester: profile?.semester ?? row.student_semester ?? 0,
+    section: profile?.section || row.student_section || '',
     classId: row.classroom_id,
     requestDate: row.requested_at.split('T')[0],
     status: row.status,

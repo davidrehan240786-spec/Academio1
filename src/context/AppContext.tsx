@@ -1243,18 +1243,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTeacherCourses([]);
       }
 
-      // 7. Join Requests with real profile and classroom data
+      // 7. Join Requests with real profile, email, and classroom data
       if (dbRequests && dbRequests.length > 0) {
         setStudentJoinRequests(
           dbRequests.map((r) => {
             const studentProfile = profileMap.get(r.student_id);
             const classObj = classMap.get(r.classroom_id);
+            const resolvedEmail = r.student_email || emailMap.get(r.student_id) || '';
             return joinRequestToStudentJoinRequest(
               r,
-              studentProfile?.display_name || 'Student',
-              classObj?.name || 'Classroom',
-              studentProfile?.usn || '',
-              studentProfile
+              studentProfile?.display_name || r.student_name || 'Student',
+              classObj?.name || r.classroom_name || 'Classroom',
+              studentProfile?.usn || r.student_usn || '',
+              studentProfile,
+              resolvedEmail
             );
           })
         );
