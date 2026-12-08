@@ -937,6 +937,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch (err) {
           console.warn('[Academio] Global admin metrics notice:', err);
         }
+      } else if (callerRole === 'subject_teacher' || callerRole === 'class_teacher') {
+        // Faculty: fetch RLS-scoped attendance & IA marks across all assigned classrooms/subjects
+        try {
+          const [attRes, iaRes] = await Promise.all([
+            listClassroomAttendance(),
+            listClassroomIAMarks()
+          ]);
+          if (attRes.data) rawAttendance = attRes.data;
+          if (iaRes.data) rawIAMarks = iaRes.data;
+        } catch (err) {
+          console.warn('[Academio] Faculty classroom metrics notice:', err);
+        }
       } else if (targetClassId) {
         try {
           const [attRes, iaRes] = await Promise.all([

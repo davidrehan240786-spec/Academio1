@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { AcademioSkeleton } from '../../common/AcademioSkeleton';
 import {
   IconBook as BookOpen,
@@ -220,11 +220,30 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
   // Keep selectedSubject synchronized with assignedSubjects
   useEffect(() => {
     if (assignedSubjects.length > 0) {
-      if (!selectedSubject.id || !assignedSubjects.some((s) => s.id === selectedSubject.id)) {
+      const matched = assignedSubjects.find((s) => s.id === selectedSubject.id);
+      if (!matched) {
         setSelectedSubject(assignedSubjects[0]);
+      } else if (
+        matched.studentsCount !== selectedSubject.studentsCount ||
+        matched.className !== selectedSubject.className ||
+        matched.name !== selectedSubject.name
+      ) {
+        setSelectedSubject(matched);
       }
+    } else if (selectedSubject.id !== 'default') {
+      setSelectedSubject({
+        id: 'default',
+        subjectId: '',
+        code: 'SUB',
+        name: 'No Course Assigned',
+        classId: '',
+        className: 'No Section',
+        credits: 0,
+        studentsCount: 0,
+        type: 'Theory',
+      });
     }
-  }, [assignedSubjects, selectedSubject.id]);
+  }, [assignedSubjects, selectedSubject.id, selectedSubject.studentsCount, selectedSubject.className, selectedSubject.name]);
 
   // Tab State for Grouped Menus
   const [classesSubjectsTab, setClassesSubjectsTab] = useState<'classes' | 'directory'>('classes');
@@ -4180,8 +4199,33 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     </div>
   );
 
+  // Track whether initial cloud sync has completed so background tab refreshes do not flash a full-page skeleton
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(!isSupabaseConfigured);
+  const lastSectionRef = useRef<MainSection | null>(null);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !isLoadingData) {
+      setHasLoadedOnce(true);
+    }
+  }, [isSupabaseConfigured, isLoadingData]);
+
+  // Refresh teaching requests & course allocations when switching primary teacher tabs
+  useEffect(() => {
+    if (!isSupabaseConfigured || !currentUser?.id) return;
+    if (lastSectionRef.current === null) {
+      lastSectionRef.current = currentSection;
+      return;
+    }
+    if (lastSectionRef.current !== currentSection) {
+      lastSectionRef.current = currentSection;
+      if (currentSection !== 'settings') {
+        void refreshData();
+      }
+    }
+  }, [currentSection, isSupabaseConfigured, currentUser?.id, refreshData]);
+
   const showInitialSkeleton =
-    isSupabaseConfigured && isLoadingData && assignedSubjects.length === 0;
+    isSupabaseConfigured && isLoadingData && !hasLoadedOnce && assignedSubjects.length === 0;
 
   /* =========================================================================================
      MODALS: ATTENDANCE, STUDENT CARD, LOGOUT
@@ -4198,8 +4242,26 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
         </div>
       )}
 
-      {/* Empty State when no courses are allotted to the logged-in Subject Teacher */}
-      {isSupabaseConfigured && !isLoadingData && assignedSubjects.length === 0 && currentPage !== 'settings' && (
+      {/* Pending Teaching Requests Banner on non-dashboard tabs when teacher has 0 accepted courses */}
+      {isSupabaseConfigured &&
+        assignedSubjects.length === 0 &&
+        pendingTeachingRequests.length > 0 &&
+        currentSection !== 'dashboard' &&
+        currentSection !== 'settings' &&
+        currentPage !== 'announcements' && (
+          <TeachingRequestsPanel
+            requests={pendingTeachingRequests}
+            onRespond={respondToTeachingRequest}
+          />
+        )}
+
+      {/* Empty State when no courses are allotted AND no pending requests exist on Dashboard */}
+      {isSupabaseConfigured &&
+        !showInitialSkeleton &&
+        assignedSubjects.length === 0 &&
+        pendingTeachingRequests.length === 0 &&
+        currentSection === 'dashboard' &&
+        currentPage !== 'announcements' && (
         <div className="bg-white border border-slate-200/90 rounded-2xl p-8 sm:p-12 text-center max-w-xl mx-auto my-12 space-y-4 shadow-xs">
           <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
             <BookOpen size={28} />
@@ -4222,14 +4284,17 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
           </p>
           <div className="pt-2 flex items-center justify-center gap-3">
             <button
+              type="button"
+              disabled={isLoadingData}
               onClick={() => refreshData()}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
             >
-              Check Again
+              {isLoadingData ? 'Checking...' : 'Check Again'}
             </button>
             <button
+              type="button"
               onClick={() => setCurrentPage('settings')}
-              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
             >
               View Settings
             </button>
@@ -4237,10 +4302,16 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
         </div>
       )}
 
-      {/* Render Main Content if configured or has courses or on settings or announcements */}
+      {/* Render Main Content: always render active section unless dashboard has neither courses nor pending requests */}
       {currentPage === 'announcements' ? (
         <AnnouncementsView onBack={() => setCurrentPage('dashboard')} />
-      ) : (showInitialSkeleton || !isSupabaseConfigured || assignedSubjects.length > 0 || currentPage === 'settings') ? (
+      ) : (
+        showInitialSkeleton ||
+        !isSupabaseConfigured ||
+        assignedSubjects.length > 0 ||
+        pendingTeachingRequests.length > 0 ||
+        currentSection !== 'dashboard'
+      ) ? (
         <AcademioSkeleton loading={showInitialSkeleton}>
           <>
             {currentSection === 'my-classes-subjects' && renderMyClasses()}
