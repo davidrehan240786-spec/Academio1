@@ -1,39 +1,39 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Users,
-  GraduationCap,
-  Plus,
-  Search,
-  Filter,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Edit2,
-  Check,
-  X,
-  Phone,
-  Mail,
-  RefreshCw,
-  Eye,
-  Award,
-  AlertCircle,
-  Calendar,
-  FolderTree,
-  UserPlus,
-  UserX,
-  ChevronRight,
-  TrendingDown,
-  TrendingUp,
-  BookOpen,
-  Upload,
-  FileText,
-  Download,
-  ShieldCheck,
-  UserCheck,
-  ShieldAlert,
-  Copy,
-  Lock
-} from 'lucide-react';
+  IconUsers as Users,
+  IconSchool as GraduationCap,
+  IconPlus as Plus,
+  IconSearch as Search,
+  IconFilter as Filter,
+  IconCircleCheck as CheckCircle2,
+  IconAlertTriangle as AlertTriangle,
+  IconCircleX as XCircle,
+  IconPencil as Edit2,
+  IconCheck as Check,
+  IconX as X,
+  IconPhone as Phone,
+  IconMail as Mail,
+  IconRefresh as RefreshCw,
+  IconEye as Eye,
+  IconAward as Award,
+  IconAlertCircle as AlertCircle,
+  IconCalendar as Calendar,
+  IconFolders as FolderTree,
+  IconUserPlus as UserPlus,
+  IconUserX as UserX,
+  IconChevronRight as ChevronRight,
+  IconTrendingDown as TrendingDown,
+  IconTrendingUp as TrendingUp,
+  IconBook as BookOpen,
+  IconUpload as Upload,
+  IconFileText as FileText,
+  IconDownload as Download,
+  IconShieldCheck as ShieldCheck,
+  IconUserCheck as UserCheck,
+  IconShieldExclamation as ShieldAlert,
+  IconCopy as Copy,
+  IconLock as Lock,
+} from '@tabler/icons-react';
 import { useApp } from '../../../context/AppContext';
 import { FilterToolbar } from '../../ui/FilterToolbar';
 import { UserAvatar } from '../../ui/UserAvatar';
@@ -573,7 +573,7 @@ export const AdminStudentManagement: React.FC = () => {
                   await refreshData();
                   showToast('Refreshed student metrics across all classrooms', 'success');
                 } catch (err) {
-                  showToast('Failed to refresh data from Supabase', 'error');
+                  showToast('Failed to refresh student records', 'error');
                 } finally {
                   setIsRefreshing(false);
                 }
@@ -1316,7 +1316,7 @@ export const AdminStudentManagement: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Users size={14} className="text-gray-400" />
                     <div className="min-w-0">
-                      <span className="text-[10px] text-gray-400 block">Supabase User ID</span>
+                      <span className="text-[10px] text-gray-400 block">Account ID</span>
                       <span className="font-mono text-[10px] text-gray-600 truncate block">{viewingStudent.id}</span>
                     </div>
                   </div>

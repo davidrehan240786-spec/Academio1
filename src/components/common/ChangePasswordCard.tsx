@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import {
+  IconLock as Lock,
+  IconEye as Eye,
+  IconEyeOff as EyeOff,
+  IconCircleCheck as CheckCircle2,
+  IconAlertCircle as AlertCircle,
+  IconRefresh as RefreshCw,
+} from '@tabler/icons-react';
 import { useApp } from '../../context/AppContext';
 import { validateStrongPassword } from '../../lib/supabase/auth';
 

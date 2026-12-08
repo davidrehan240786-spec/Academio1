@@ -1,22 +1,22 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Megaphone,
-  Plus,
-  Trash2,
-  Search,
-  Filter,
-  Calendar,
-  User,
-  AlertCircle,
-  RefreshCw,
-  FileText,
-  X,
-  CheckCircle2,
-  Tag,
-  Shield,
-  Layers,
-  Sparkles,
-} from 'lucide-react';
+  IconSpeakerphone as Megaphone,
+  IconPlus as Plus,
+  IconTrash as Trash2,
+  IconSearch as Search,
+  IconFilter as Filter,
+  IconCalendar as Calendar,
+  IconUser as User,
+  IconAlertCircle as AlertCircle,
+  IconRefresh as RefreshCw,
+  IconFileText as FileText,
+  IconX as X,
+  IconCircleCheck as CheckCircle2,
+  IconTag as Tag,
+  IconShield as Shield,
+  IconStack2 as Layers,
+  IconSparkles as Sparkles,
+} from '@tabler/icons-react';
 import { useApp } from '../../context/AppContext';
 import { Announcement } from '../../types/academic';
 

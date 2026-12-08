@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, BookOpen, Trash2, X } from 'lucide-react';
+import { IconAlertTriangle as AlertTriangle, IconBook as BookOpen, IconTrash as Trash2, IconX as X } from '@tabler/icons-react';
 
 export interface SubjectEditTarget {
   id: string;

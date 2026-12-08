@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
-  Download,
-  FileSpreadsheet,
-  KeyRound,
-  Loader2,
-  Upload,
-  X,
-} from 'lucide-react';
+  IconAlertCircle as AlertCircle,
+  IconCircleCheck as CheckCircle2,
+  IconDownload as Download,
+  IconFileSpreadsheet as FileSpreadsheet,
+  IconKey as KeyRound,
+  IconLoader2 as Loader2,
+  IconUpload as Upload,
+  IconX as X,
+} from '@tabler/icons-react';
 import { useApp } from '../../context/AppContext';
 import { buildDepartmentDropdownOptions } from '../../constants/departments';
 import {

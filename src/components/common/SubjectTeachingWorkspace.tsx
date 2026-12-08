@@ -1,22 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
-  Award,
-  BarChart3,
-  BookOpen,
-  Calendar,
-  CalendarCheck,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Download,
-  FileText,
-  Loader2,
-  Plus,
-  Save,
-  Users,
-  XCircle,
-} from 'lucide-react';
+  IconArrowLeft as ArrowLeft,
+  IconAward as Award,
+  IconChartBar as BarChart3,
+  IconBook as BookOpen,
+  IconCalendar as Calendar,
+  IconCalendarCheck as CalendarCheck,
+  IconCircleCheck as CheckCircle2,
+  IconChevronRight as ChevronRight,
+  IconClock as Clock,
+  IconDownload as Download,
+  IconFileText as FileText,
+  IconLoader2 as Loader2,
+  IconPlus as Plus,
+  IconDeviceFloppy as Save,
+  IconUsers as Users,
+  IconCircleX as XCircle,
+} from '@tabler/icons-react';
 import {
   AttendanceRecordInsert,
   AttendanceRecordRow,
@@ -703,7 +703,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
                       e.stopPropagation();
                       openCourseTab(course, 'reports');
                     }}
-                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-purple-50 hover:bg-purple-600 hover:text-white text-purple-700 transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 transition-colors cursor-pointer"
                   >
                     Reports
                   </button>
@@ -977,7 +977,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
               <button
                 type="button"
                 onClick={() => setIsAttWizardOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <CalendarCheck size={13} />
                 <span>Mark Class Attendance</span>
@@ -1146,7 +1146,7 @@ export const SubjectTeachingWorkspace: React.FC<SubjectTeachingWorkspaceProps> =
 
           {isLoadingIA ? (
             <div className="py-10 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
-              <Loader2 size={15} className="animate-spin text-indigo-600" />
+              <Loader2 size={15} className="animate-spin text-blue-600" />
               <span>Loading IA marks...</span>
             </div>
           ) : courseStudents.length === 0 ? (

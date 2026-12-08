@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, Eye, EyeOff } from 'lucide-react';
+import { IconLock as Lock, IconEye as Eye, IconEyeOff as EyeOff } from '@tabler/icons-react';
 
 interface TemporaryPasswordFieldsProps {
   password: string;

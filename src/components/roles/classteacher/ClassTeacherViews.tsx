@@ -1,51 +1,52 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { AcademioSkeleton } from '../../common/AcademioSkeleton';
 import {
-  Users,
-  GraduationCap,
-  CalendarCheck,
-  Award,
-  ClipboardList,
-  AlertCircle,
-  HelpCircle,
-  BarChart3,
-  User,
-  Upload,
-  Plus,
-  Search,
-  Filter,
-  CheckCircle2,
-  AlertTriangle,
-  Loader2,
-  Clock,
-  BookOpen,
-  FolderTree,
-  UserCheck,
-  Download,
-  Check,
-  X,
-  FileText,
-  Mail,
-  Phone,
-  Trash2,
-  Edit3,
-  Shield,
-  ArrowRight,
-  Eye,
-  ChevronRight,
-  UserPlus,
-  Sliders,
-  RefreshCw,
-  Send,
-  Building2,
-  CheckSquare,
-  LogOut,
-  Lock,
-  Unlock,
-  RotateCcw,
-  Save,
-  Calendar,
-  Sparkles
-} from 'lucide-react';
+  IconUsers as Users,
+  IconSchool as GraduationCap,
+  IconCalendarCheck as CalendarCheck,
+  IconAward as Award,
+  IconClipboardList as ClipboardList,
+  IconAlertCircle as AlertCircle,
+  IconHelpCircle as HelpCircle,
+  IconChartBar as BarChart3,
+  IconUser as User,
+  IconUpload as Upload,
+  IconPlus as Plus,
+  IconSearch as Search,
+  IconFilter as Filter,
+  IconCircleCheck as CheckCircle2,
+  IconAlertTriangle as AlertTriangle,
+  IconLoader2 as Loader2,
+  IconClock as Clock,
+  IconBook as BookOpen,
+  IconFolders as FolderTree,
+  IconUserCheck as UserCheck,
+  IconDownload as Download,
+  IconCheck as Check,
+  IconX as X,
+  IconFileText as FileText,
+  IconMail as Mail,
+  IconPhone as Phone,
+  IconTrash as Trash2,
+  IconEdit as Edit3,
+  IconShield as Shield,
+  IconArrowRight as ArrowRight,
+  IconEye as Eye,
+  IconChevronRight as ChevronRight,
+  IconUserPlus as UserPlus,
+  IconAdjustments as Sliders,
+  IconRefresh as RefreshCw,
+  IconSend as Send,
+  IconBuilding as Building2,
+  IconCheckbox as CheckSquare,
+  IconLogout as LogOut,
+  IconLock as Lock,
+  IconLockOpen as Unlock,
+  IconRotateClockwise as RotateCcw,
+  IconDeviceFloppy as Save,
+  IconCalendar as Calendar,
+  IconSparkles as Sparkles,
+} from '@tabler/icons-react';
 import { useApp } from '../../../context/AppContext';
 import { DepartmentSelectField } from '../../common/DepartmentSelectField';
 import { BulkStudentImportModal } from '../../common/BulkStudentImportModal';
@@ -134,6 +135,7 @@ export const ClassTeacherViews: React.FC<{ onLogout?: () => void }> = ({ onLogou
     teacherCourses,
     currentUser,
     isSupabaseConfigured,
+    isLoadingData,
     userAccounts,
     refreshData,
     refreshCurrentUserProfile,
@@ -599,7 +601,7 @@ export const ClassTeacherViews: React.FC<{ onLogout?: () => void }> = ({ onLogou
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-slate-900">No Classroom Assigned</h3>
               <p className="text-xs text-slate-500 leading-relaxed">
-                You are authenticated as a <strong>Class Teacher</strong>, but no active classroom has been assigned to your account in Supabase yet.
+                You are authenticated as a <strong>Class Teacher</strong>, but no active classroom has been assigned to your account yet.
               </p>
             </div>
             <div className="bg-slate-50 border border-slate-200/60 rounded-xl p-3.5 text-xs text-slate-600 text-left space-y-1">
@@ -3364,7 +3366,7 @@ export const ClassTeacherViews: React.FC<{ onLogout?: () => void }> = ({ onLogou
               {/* Active Subject Configuration Form */}
               <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm space-y-6">
                 {/* Active Subject Banner */}
-                <div className="p-4 bg-gradient-to-r from-blue-50/80 to-indigo-50/50 rounded-xl border border-blue-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-black font-mono bg-blue-600 text-white px-2 py-0.5 rounded">
@@ -3756,9 +3758,14 @@ export const ClassTeacherViews: React.FC<{ onLogout?: () => void }> = ({ onLogou
   // =========================================================================
   // MODALS (Shared across views)
   // =========================================================================
+  const showInitialSkeleton =
+    isSupabaseConfigured && isLoadingData && classes.length === 0 && students.length === 0;
+
   return (
     <div>
-      {renderPageContent()}
+      <AcademioSkeleton loading={showInitialSkeleton}>
+        {renderPageContent()}
+      </AcademioSkeleton>
       {/* View Student Detail Modal */}
       {selectedStudentDetail && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50 flex items-center justify-center p-2.5 sm:p-4">

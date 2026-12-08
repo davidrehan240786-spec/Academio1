@@ -1,54 +1,55 @@
 import React, { useState, useEffect } from 'react';
+import { AcademioSkeleton } from '../../common/AcademioSkeleton';
 import {
-  Users,
-  UserCheck,
-  GraduationCap,
-  FolderTree,
-  Shield,
-  Sliders,
-  History,
-  Settings,
-  Search,
-  Filter,
-  Plus,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Edit2,
-  Pencil,
-  Check,
-  X,
-  Phone,
-  Mail,
-  Calendar,
-  AlertCircle,
-  Eye,
-  ArrowRight,
-  UserPlus,
-  RefreshCw,
-  Info,
-  BookOpen,
-  ChevronRight,
-  ChevronLeft,
-  ChevronDown,
-  ChevronsLeft,
-  ChevronsRight,
-  Download,
-  ShieldAlert,
-  Clock,
-  FileText,
-  Award,
-  LogOut,
-  Trash2,
-  Copy,
-  Sparkles,
-  Layers,
-  Save,
-  RotateCcw,
-  Bell,
-  Building2,
-  ShieldCheck
-} from 'lucide-react';
+  IconUsers as Users,
+  IconUserCheck as UserCheck,
+  IconSchool as GraduationCap,
+  IconFolders as FolderTree,
+  IconShield as Shield,
+  IconAdjustments as Sliders,
+  IconHistory as History,
+  IconSettings as Settings,
+  IconSearch as Search,
+  IconFilter as Filter,
+  IconPlus as Plus,
+  IconCircleCheck as CheckCircle2,
+  IconAlertTriangle as AlertTriangle,
+  IconCircleX as XCircle,
+  IconPencil as Edit2,
+  IconPencil as Pencil,
+  IconCheck as Check,
+  IconX as X,
+  IconPhone as Phone,
+  IconMail as Mail,
+  IconCalendar as Calendar,
+  IconAlertCircle as AlertCircle,
+  IconEye as Eye,
+  IconArrowRight as ArrowRight,
+  IconUserPlus as UserPlus,
+  IconRefresh as RefreshCw,
+  IconInfoCircle as Info,
+  IconBook as BookOpen,
+  IconChevronRight as ChevronRight,
+  IconChevronLeft as ChevronLeft,
+  IconChevronDown as ChevronDown,
+  IconChevronsLeft as ChevronsLeft,
+  IconChevronsRight as ChevronsRight,
+  IconDownload as Download,
+  IconShieldExclamation as ShieldAlert,
+  IconClock as Clock,
+  IconFileText as FileText,
+  IconAward as Award,
+  IconLogout as LogOut,
+  IconTrash as Trash2,
+  IconCopy as Copy,
+  IconSparkles as Sparkles,
+  IconStack2 as Layers,
+  IconDeviceFloppy as Save,
+  IconRotateClockwise as RotateCcw,
+  IconBell as Bell,
+  IconBuilding as Building2,
+  IconShieldCheck as ShieldCheck,
+} from '@tabler/icons-react';
 import { useApp } from '../../../context/AppContext';
 import { FilterToolbar } from '../../ui/FilterToolbar';
 import { UserAvatar } from '../../ui/UserAvatar';
@@ -1303,8 +1304,8 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
           {/* Attendance & IA Snapshot */}
           <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs space-y-3.5">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                <Award size={14} className="text-indigo-600" /> Attendance &amp; IA Snapshot
+              <h3 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                <Award size={14} className="text-blue-600" /> Attendance &amp; IA Snapshot
               </h3>
               <span className="text-[10px] font-mono text-slate-500">{students.length} students</span>
             </div>
@@ -1351,7 +1352,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-700">IA Marks Recorded</span>
-                  <span className="font-mono font-bold text-indigo-700">
+                  <span className="font-mono font-semibold text-blue-700">
                     {students.length > 0
                       ? `${studentsWithIACount}/${students.length} (${iaCompletionPct}%)`
                       : 'No data'}
@@ -1360,7 +1361,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
                   <div
                     style={{ width: `${iaCompletionPct}%` }}
-                    className="h-full bg-indigo-500 rounded-full transition-all"
+                    className="h-full bg-blue-600 rounded-full transition-all"
                   />
                 </div>
               </div>
@@ -1393,16 +1394,16 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 setIsManualRefreshing(true);
                 try {
                   await refreshData();
-                  showToast('Refreshed user accounts from Supabase', 'success');
+                  showToast('Refreshed user accounts', 'success');
                 } catch (err) {
-                  showToast('Failed to refresh data from Supabase', 'error');
+                  showToast('Failed to refresh user accounts', 'error');
                 } finally {
                   setIsManualRefreshing(false);
                 }
               }}
               disabled={isManualRefreshing || isLoadingData}
               className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
-              title="Refresh Users from Supabase"
+              title="Refresh Users"
             >
               <RefreshCw size={14} className={isManualRefreshing || isLoadingData ? 'animate-spin text-blue-600' : ''} />
               <span className="hidden sm:inline">Refresh</span>
@@ -1900,7 +1901,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 setIsManualRefreshing(true);
                 try {
                   await refreshData();
-                  showToast('Classes & subjects refreshed from Supabase', 'info');
+                  showToast('Classes & subjects refreshed', 'info');
                 } finally {
                   setIsManualRefreshing(false);
                 }
@@ -2840,7 +2841,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                   : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
             >
-              {isSupabaseConfigured ? 'Supabase Live' : 'Offline Demo Mode'}
+              {isSupabaseConfigured ? 'Live System' : 'Offline Demo Mode'}
             </span>
           </div>
         </div>
@@ -3637,9 +3638,14 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
     }
   };
 
+  const showInitialSkeleton =
+    isSupabaseConfigured && isLoadingData && userAccounts.length === 0 && classes.length === 0;
+
   return (
     <div>
-      {renderCurrentView()}
+      <AcademioSkeleton loading={showInitialSkeleton}>
+        {renderCurrentView()}
+      </AcademioSkeleton>
 
       {/* 1. Create User Modal */}
       {isAddUserModalOpen && (
@@ -5291,7 +5297,7 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <Info size={15} className="text-blue-600 shrink-0 mt-0.5" />
                 <p className="text-[11px] leading-relaxed text-blue-800">
                   {isSupabaseConfigured
-                    ? 'Append-only ledger event: Recorded in PostgreSQL public.audit_logs with cryptographic database timestamp. Client mutations or retroactive edits are strictly blocked by Row-Level Security.'
+                    ? 'Append-only audit event: Recorded with a verified server timestamp. Retroactive edits or deletions are blocked.'
                     : 'Demonstration log event: Recorded in local memory for this academic session. No passwords, session secrets, or private API keys are ever stored.'}
                 </p>
               </div>
@@ -5437,12 +5443,12 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-100 text-[11px] text-purple-900 space-y-1">
-                <div className="font-bold flex items-center gap-1.5">
-                  <ShieldCheck size={14} className="text-purple-600" />
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-[11px] text-blue-900 space-y-1">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <ShieldCheck size={14} className="text-blue-600" />
                   <span>Audited Batch Promotion</span>
                 </div>
-                <p className="text-purple-700 text-[10.5px]">
+                <p className="text-blue-700 text-[10.5px]">
                   All active enrollments in the source classroom will have their semester updated and a system audit log created.
                 </p>
               </div>
@@ -5451,14 +5457,14 @@ export const AdminViews: React.FC<{ onLogout?: () => void }> = ({ onLogout }) =>
                 <button
                   type="button"
                   onClick={() => setIsPromoteCohortModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-gray-600 font-bold hover:bg-gray-100 transition-colors"
+                  className="px-4 py-2 rounded-lg text-slate-600 font-semibold hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isPromotingCohort}
-                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   <GraduationCap size={14} />
                   <span>{isPromotingCohort ? 'Promoting...' : 'Confirm Promotion'}</span>

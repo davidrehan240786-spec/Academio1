@@ -1,5 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Clock, Pencil, Plus, Trash2, X } from 'lucide-react';
+import {
+  IconCalendar as Calendar,
+  IconClock as Clock,
+  IconPencil as Pencil,
+  IconPlus as Plus,
+  IconTrash as Trash2,
+  IconX as X,
+} from '@tabler/icons-react';
 import { ClassSection, ClassroomSubjectAllocation, Subject, TeachingAssignmentRequest, TimetableEntry } from '../../types/academic';
 
 export function formatRoomLabel(room?: string | null, fallback = 'Room TBD'): string {
@@ -195,18 +202,18 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
   return (
     <>
       <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in">
-        <div className="bg-white w-full max-w-3xl rounded-3xl p-6 shadow-2xl border border-gray-200 max-h-[90vh] flex flex-col">
+        <div className="bg-white w-full max-w-3xl rounded-2xl p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[90vh] flex flex-col">
           {/* Header */}
-          <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-semibold">
                 <Calendar size={20} />
               </div>
               <div>
-                <h3 className="text-base font-black text-gray-900">
+                <h3 className="text-base font-semibold text-slate-900">
                   Weekly Timetable: {classroom.name}
                 </h3>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-slate-500">
                   Semester {classroom.semester} • {formatRoomLabel(classroom.roomNumber)} • Weekly Timetable
                 </p>
               </div>
@@ -215,7 +222,7 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
               <button
                 type="button"
                 onClick={handleOpenAdd}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-2xs"
+                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus size={14} /> Add Period
               </button>
@@ -267,16 +274,16 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
                 {daySlots.map((slot) => (
                   <div
                     key={slot.id}
-                    className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 hover:border-indigo-300 transition-all flex flex-col justify-between space-y-3"
+                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-300 transition-colors flex flex-col justify-between space-y-3"
                   >
                     <div className="flex items-start justify-between">
                       <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 text-xs font-black flex items-center justify-center">
+                        <span className="w-6 h-6 rounded-lg bg-slate-200/80 text-slate-800 text-xs font-semibold font-mono tabular-nums flex items-center justify-center">
                           {slot.periodNumber}
                         </span>
                         <div>
-                          <div className="text-xs font-black text-gray-900">{slot.subjectName}</div>
-                          <div className="text-[10px] font-mono font-bold text-indigo-600">
+                          <div className="text-xs font-semibold text-slate-900">{slot.subjectName}</div>
+                          <div className="text-[11px] font-mono font-medium text-blue-700">
                             {slot.subjectCode}
                           </div>
                         </div>
@@ -285,7 +292,7 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
                         <button
                           type="button"
                           onClick={() => handleOpenEdit(slot)}
-                          className="text-gray-400 hover:text-indigo-600 p-1 rounded-lg hover:bg-indigo-50"
+                          className="text-slate-400 hover:text-blue-600 p-1 rounded-lg hover:bg-blue-50 transition-colors cursor-pointer"
                           title="Edit period"
                         >
                           <Pencil size={13} />
@@ -508,7 +515,7 @@ export const ClassroomTimetableModal: React.FC<ClassroomTimetableModalProps> = (
                 <button
                   type="submit"
                   disabled={isSavingPeriod}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {isSavingPeriod ? 'Saving...' : 'Save Period'}
                 </button>

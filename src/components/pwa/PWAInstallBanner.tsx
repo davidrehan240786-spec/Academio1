@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, WifiOff, X } from 'lucide-react';
+import { IconDownload as Download, IconWifiOff as WifiOff, IconX as X } from '@tabler/icons-react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;

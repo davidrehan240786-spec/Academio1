@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { UserPlus, Search, RefreshCw, CheckCircle2, Users } from 'lucide-react';
+import {
+  IconUserPlus as UserPlus,
+  IconSearch as Search,
+  IconRefresh as RefreshCw,
+  IconCircleCheck as CheckCircle2,
+  IconUsers as Users,
+} from '@tabler/icons-react';
 import { useApp } from '../../context/AppContext';
 import {
   listCollegeStudentsForEnrollment,
@@ -91,7 +97,7 @@ export function EnrollExistingStudentPanel({
 
       {!isSupabaseConfigured ? (
         <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-xs text-slate-500 text-center">
-          Connect live Supabase Cloud to search and enroll self-registered college students.
+          Connect a live institution workspace to search and enroll self-registered students.
         </div>
       ) : (
         <>

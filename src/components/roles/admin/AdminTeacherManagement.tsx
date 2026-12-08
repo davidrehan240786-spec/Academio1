@@ -1,32 +1,32 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Users,
-  UserCheck,
-  BookOpen,
-  Plus,
-  Search,
-  Filter,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Edit2,
-  Check,
-  X,
-  Phone,
-  Mail,
-  RefreshCw,
-  Shield,
-  ArrowRight,
-  UserPlus,
-  Trash2,
-  FolderTree,
-  Upload,
-  Download,
-  FileText,
-  Award,
-  Lock,
-  Copy
-} from 'lucide-react';
+  IconUsers as Users,
+  IconUserCheck as UserCheck,
+  IconBook as BookOpen,
+  IconPlus as Plus,
+  IconSearch as Search,
+  IconFilter as Filter,
+  IconCircleCheck as CheckCircle2,
+  IconAlertTriangle as AlertTriangle,
+  IconCircleX as XCircle,
+  IconPencil as Edit2,
+  IconCheck as Check,
+  IconX as X,
+  IconPhone as Phone,
+  IconMail as Mail,
+  IconRefresh as RefreshCw,
+  IconShield as Shield,
+  IconArrowRight as ArrowRight,
+  IconUserPlus as UserPlus,
+  IconTrash as Trash2,
+  IconFolders as FolderTree,
+  IconUpload as Upload,
+  IconDownload as Download,
+  IconFileText as FileText,
+  IconAward as Award,
+  IconLock as Lock,
+  IconCopy as Copy,
+} from '@tabler/icons-react';
 import { useApp } from '../../../context/AppContext';
 import { FilterToolbar } from '../../ui/FilterToolbar';
 import { UserAvatar } from '../../ui/UserAvatar';
@@ -753,7 +753,7 @@ export const AdminTeacherManagement: React.FC = () => {
                 <div className="flex items-center justify-end gap-2 pt-0.5">
                   <button
                     onClick={() => handleOpenRoleChange(teacher)}
-                    className="flex-1 py-1.5 rounded-lg bg-gray-100 hover:bg-purple-100 hover:text-purple-800 text-gray-700 text-xs font-bold text-center transition-colors"
+                    className="flex-1 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-xs font-medium text-center transition-colors cursor-pointer"
                   >
                     Role / Assign
                   </button>
@@ -882,7 +882,7 @@ export const AdminTeacherManagement: React.FC = () => {
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           onClick={() => handleOpenRoleChange(teacher)}
-                          className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-purple-100 hover:text-purple-800 text-gray-700 text-[11px] font-bold transition-colors"
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 text-[11px] font-medium transition-colors cursor-pointer"
                           title="Assign or change role"
                         >
                           Role / Assign

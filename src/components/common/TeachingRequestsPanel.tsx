@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Check, X } from 'lucide-react';
+import { IconBell as Bell, IconCheck as Check, IconX as X } from '@tabler/icons-react';
 import { TeachingAssignmentRequest } from '../../types/academic';
 
 interface TeachingRequestsPanelProps {
@@ -61,7 +61,7 @@ export const TeachingRequestsPanel: React.FC<TeachingRequestsPanelProps> = ({
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                  <span className="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
                     {req.subjectCode}
                   </span>
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">

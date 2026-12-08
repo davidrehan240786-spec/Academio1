@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogOut } from 'lucide-react';
+import { IconLogout as LogOut } from '@tabler/icons-react';
 
 interface AccountSessionCardProps {
   onSignOut: () => void;

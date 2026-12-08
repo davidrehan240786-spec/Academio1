@@ -445,7 +445,7 @@ export function AnimatedLoginPage({
     }
 
     if (isSupabaseConfigured && !cleanEmail.includes('@')) {
-      setError("Please enter a valid college email address (e.g. name@college.edu). USN cannot be used for Supabase password authentication.");
+      setError("Please enter a valid college email address (e.g. name@college.edu). USN cannot be used for password sign-in.");
       return;
     }
 

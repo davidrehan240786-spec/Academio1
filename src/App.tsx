@@ -1,47 +1,48 @@
 import React, { useState, useEffect } from 'react';
 import { getInstitutionBranding } from './lib/institution';
+import { AppShellSkeleton } from './components/common/AcademioSkeleton';
 import { motion, AnimatePresence } from 'motion/react';
-import { 
-  Menu, 
-  X, 
-  ChevronDown, 
-  ChevronRight, 
-  ArrowRight, 
-  Globe, 
-  Zap, 
-  Shield, 
-  Code, 
-  Check,
-  CreditCard,
-  Video,
-  Link as LinkIcon,
-  Languages,
-  Layout,
-  AppWindow,
-  Settings,
-  Star,
-  Mail,
-  Smartphone,
-  Heart,
-  Activity,
-  Stethoscope,
-  Search,
-  FileText,
-  QrCode,
-  LayoutDashboard,
-  BrainCircuit,
-  ShieldCheck,
-  CheckCircle,
-  MessageSquare,
-  Clock,
-  GraduationCap,
-  BookOpen,
-  AlertCircle,
-  Calculator,
-  ShieldAlert,
-  RefreshCw,
-  LogOut
-} from 'lucide-react';
+import {
+  IconMenu2 as Menu,
+  IconX as X,
+  IconChevronDown as ChevronDown,
+  IconChevronRight as ChevronRight,
+  IconArrowRight as ArrowRight,
+  IconWorld as Globe,
+  IconBolt as Zap,
+  IconShield as Shield,
+  IconCode as Code,
+  IconCheck as Check,
+  IconCreditCard as CreditCard,
+  IconVideo as Video,
+  IconLink as LinkIcon,
+  IconLanguage as Languages,
+  IconLayout as Layout,
+  IconAppWindow as AppWindow,
+  IconSettings as Settings,
+  IconStar as Star,
+  IconMail as Mail,
+  IconDeviceMobile as Smartphone,
+  IconHeart as Heart,
+  IconActivity as Activity,
+  IconStethoscope as Stethoscope,
+  IconSearch as Search,
+  IconFileText as FileText,
+  IconQrcode as QrCode,
+  IconLayoutDashboard as LayoutDashboard,
+  IconBrain as BrainCircuit,
+  IconShieldCheck as ShieldCheck,
+  IconCircleCheck as CheckCircle,
+  IconMessage as MessageSquare,
+  IconClock as Clock,
+  IconSchool as GraduationCap,
+  IconBook as BookOpen,
+  IconAlertCircle as AlertCircle,
+  IconCalculator as Calculator,
+  IconShieldExclamation as ShieldAlert,
+  IconRefresh as RefreshCw,
+  IconLogout as LogOut,
+} from '@tabler/icons-react';
 
 import { TestimonialsColumn } from './components/ui/testimonials-columns-1';
 import { FAQAccordionBlock } from './components/ui/faq-accordion-block-shadcnui';
@@ -849,15 +850,9 @@ function AppContent() {
     setView('login');
   };
 
-  // 1. Loading screen while Supabase session and profile are validating
+  // 1. Skeleton shell while initial Supabase session and profile are validating
   if (isSupabaseConfigured && isAuthLoading) {
-    return (
-      <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 text-slate-900 font-sans">
-        <div className="w-9 h-9 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mb-3" />
-        <p className="text-sm font-bold text-slate-800">Verifying Academio Authentication...</p>
-        <p className="text-xs text-slate-400 mt-1">Connecting session to Supabase</p>
-      </div>
-    );
+    return <AppShellSkeleton />;
   }
 
   // 2. Profile Authorization Error Screen: shown when user is authenticated in Auth

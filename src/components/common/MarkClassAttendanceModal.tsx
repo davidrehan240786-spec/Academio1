@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  CheckCircle2,
-  Clock,
-  Loader2,
-  RotateCcw,
-  X,
-} from 'lucide-react';
+  IconAlertTriangle as AlertTriangle,
+  IconArrowLeft as ArrowLeft,
+  IconArrowRight as ArrowRight,
+  IconCheck as Check,
+  IconCircleCheck as CheckCircle2,
+  IconClock as Clock,
+  IconLoader2 as Loader2,
+  IconRotateClockwise as RotateCcw,
+  IconX as X,
+} from '@tabler/icons-react';
 import { Student, TeacherCourse, TimetableEntry } from '../../types/academic';
 import {
   AttendanceRecordInsert,

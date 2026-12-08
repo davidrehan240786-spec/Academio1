@@ -715,7 +715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // by the database profiles.role / current_app_role() and cannot be overridden by client switching.
     if (isSupabaseConfigured || currentUser) {
       console.warn('[Academio Security] Role switching is prohibited. Role is strictly determined by profiles.role in Supabase.');
-      showToast('Role switching is disabled in Supabase mode. Role is enforced by the database.', 'warning');
+      showToast('Role switching is disabled in live mode. Role is enforced by account permissions.', 'warning');
       return;
     }
     setCurrentRoleState(role);
@@ -1331,7 +1331,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setNotificationsLoading(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error syncing with Supabase';
+      const msg = err instanceof Error ? err.message : 'Error syncing academic data';
       console.warn('[Academio] Supabase sync failure:', msg);
       setDataError(msg);
     } finally {
@@ -1523,8 +1523,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           console.error('[Academio] Authenticated user has no profile row in Supabase:', session.user.id);
           setCurrentUser({ id: session.user.id, email: session.user.email, profile: null });
           setProfileError(
-            'Authenticated successfully, but your profile row could not be loaded from Supabase. ' +
-            'Please verify that database permissions and RLS policies allow reading your profile.'
+            'Authenticated successfully, but your profile could not be loaded. ' +
+            'Please refresh or contact your institution administrator.'
           );
           setIsAuthLoading(false);
           return;
@@ -1597,7 +1597,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else {
           setCurrentUser(user);
           setProfileError(
-            'Authenticated successfully, but your profile row could not be loaded from Supabase.'
+            'Authenticated successfully, but your profile could not be loaded. Please refresh or contact your institution administrator.'
           );
         }
       }
@@ -1880,7 +1880,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }> => {
     const cleanEmail = email.trim();
     if (!isSupabaseConfigured) {
-      showToast('Supabase is not configured (Demo Mode). Reset link simulated.', 'info');
+      showToast('Offline Demo Mode is active. Reset link simulated.', 'info');
       return { success: true };
     }
     const { error, errorDetails } = await supabaseResetPasswordForEmail(cleanEmail);
@@ -1900,7 +1900,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     errorDetails?: AuthErrorDetails | null;
   }> => {
     if (!isSupabaseConfigured) {
-      showToast('Supabase is not configured (Demo Mode). Password update simulated.', 'info');
+      showToast('Offline Demo Mode is active. Password update simulated.', 'info');
       setIsPasswordRecovery(false);
       return { success: true };
     }
@@ -1922,7 +1922,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resendVerification = async (email: string): Promise<{ success: boolean; error?: string }> => {
     if (!isSupabaseConfigured) {
-      showToast('Supabase is not configured (Demo Mode).', 'info');
+      showToast('Offline Demo Mode is active.', 'info');
       return { success: true };
     }
     const result = await resendVerificationEmail(email);
@@ -2127,7 +2127,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         await refreshData();
         showToast(`Student profile for ${s.name} updated successfully`, 'success');
-        addAuditLog('Student Profile Updated', `${s.name} (${s.usn})`, `Updated academic and personal details in Supabase`, 'info');
+        addAuditLog('Student Profile Updated', `${s.name} (${s.usn})`, `Updated academic and personal details`, 'info');
         return true;
       } else {
         // 2. Class Teacher / Coordinator path:
@@ -4387,7 +4387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
       await refreshData();
-      showToast(`Role updated to ${newRole.replace('_', ' ').toUpperCase()} in Supabase`, 'success');
+      showToast(`Role updated to ${newRole.replace('_', ' ').toUpperCase()}`, 'success');
       addAuditLog('User Role Changed', `User ID: ${id.slice(0, 8)}`, `Role modified to ${newRole}.`, 'info');
       return true;
     }
@@ -4667,7 +4667,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       await refreshData();
-      showToast(`Removed classroom assignment${ct ? ` from ${ct.name}` : ''} in Supabase`, 'warning');
+      showToast(`Removed classroom assignment${ct ? ` from ${ct.name}` : ''}`, 'warning');
       addAuditLog('Classroom Unassigned', `${oldClassName}`, `Removed Class Teacher assignment${ct ? ` for ${ct.name}` : ''}.`, 'warning');
       return;
     }

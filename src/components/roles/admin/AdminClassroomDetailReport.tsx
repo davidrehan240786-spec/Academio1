@@ -1,23 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
-  Award,
-  BookOpen,
-  Calendar,
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  FileText,
-  FolderTree,
-  GraduationCap,
-  Loader2,
-  Mail,
-  Pencil,
-  Sliders,
-  UserCheck,
-  Users,
-  XCircle,
-} from 'lucide-react';
+  IconArrowLeft as ArrowLeft,
+  IconAward as Award,
+  IconBook as BookOpen,
+  IconCalendar as Calendar,
+  IconCircleCheck as CheckCircle2,
+  IconChevronRight as ChevronRight,
+  IconClock as Clock,
+  IconFileText as FileText,
+  IconFolders as FolderTree,
+  IconSchool as GraduationCap,
+  IconLoader2 as Loader2,
+  IconMail as Mail,
+  IconPencil as Pencil,
+  IconAdjustments as Sliders,
+  IconUserCheck as UserCheck,
+  IconUsers as Users,
+  IconCircleX as XCircle,
+} from '@tabler/icons-react';
 import {
   AssignmentSubmissionRow,
   AttendanceRecordRow,
@@ -471,15 +471,15 @@ export const AdminClassroomDetailReport: React.FC<AdminClassroomDetailReportProp
             <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <div>
-                  <h4 className="text-sm font-black text-gray-900 flex items-center gap-1.5">
-                    <Award size={15} className="text-indigo-600" />
+                  <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Award size={15} className="text-blue-600" />
                     <span>Internal Assessments & Marks</span>
                   </h4>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
+                  <p className="text-[11px] text-slate-500 mt-0.5">
                     IA-1, IA-2, IA-3 and evaluated assessments
                   </p>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200">
+                <span className="px-3 py-1 rounded-lg text-xs font-semibold font-mono tabular-nums bg-blue-50 text-blue-700 border border-blue-200">
                   {level3Data.combinedMax > 0
                     ? `Total: ${level3Data.combinedObtained} / ${level3Data.combinedMax}`
                     : 'No records yet'}

@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Check, Search, SlidersHorizontal, X, RotateCcw } from 'lucide-react';
+import {
+  IconArrowsSort as ArrowUpDown,
+  IconCheck as Check,
+  IconSearch as Search,
+  IconAdjustmentsHorizontal as SlidersHorizontal,
+  IconX as X,
+  IconRotateClockwise as RotateCcw,
+} from '@tabler/icons-react';
 
 export interface FilterToolbarTab {
   key: string;

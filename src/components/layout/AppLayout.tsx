@@ -1,30 +1,30 @@
 import React, { useState, useEffect } from 'react';
 import {
-  GraduationCap,
-  LayoutDashboard,
-  Users,
-  UserCheck,
-  BookOpen,
-  FolderTree,
-  Sliders,
-  BarChart3,
-  FileSpreadsheet,
-  History,
-  Settings,
-  User,
-  Bell,
-  ChevronDown,
-  Menu,
-  X,
-  Shield,
-  CheckCircle2,
-  CheckCheck,
-  AlertCircle,
-  Award,
-  CalendarCheck,
-  LogOut,
-  Info
-} from 'lucide-react';
+  IconSchool as GraduationCap,
+  IconLayoutDashboard as LayoutDashboard,
+  IconUsers as Users,
+  IconUserCheck as UserCheck,
+  IconBook as BookOpen,
+  IconFolders as FolderTree,
+  IconAdjustments as Sliders,
+  IconChartBar as BarChart3,
+  IconFileSpreadsheet as FileSpreadsheet,
+  IconHistory as History,
+  IconSettings as Settings,
+  IconUser as User,
+  IconBell as Bell,
+  IconChevronDown as ChevronDown,
+  IconMenu2 as Menu,
+  IconX as X,
+  IconShield as Shield,
+  IconCircleCheck as CheckCircle2,
+  IconChecks as CheckCheck,
+  IconAlertCircle as AlertCircle,
+  IconAward as Award,
+  IconCalendarCheck as CalendarCheck,
+  IconLogout as LogOut,
+  IconInfoCircle as Info,
+} from '@tabler/icons-react';
 import { useApp } from '../../context/AppContext';
 import { getInstitutionBranding } from '../../lib/institution';
 import { UserAvatar } from '../ui/UserAvatar';
@@ -40,7 +40,7 @@ interface AppLayoutProps {
 interface NavItem {
   id: string;
   label: string;
-  icon: React.ComponentType<{ size?: number; className?: string }>;
+  icon: React.ComponentType<{ size?: number; stroke?: number | string; className?: string }>;
   badge?: number;
 }
 
@@ -319,7 +319,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
                 }`}
               >
                 <div className="flex items-center gap-2.5 truncate">
-                  <Icon size={15} className={isActive ? 'text-blue-400' : 'text-slate-400'} />
+                  <Icon size={20} stroke={1.75} className={isActive ? 'text-blue-400 shrink-0' : 'text-slate-400 shrink-0'} />
                   <span className="truncate">{item.label}</span>
                 </div>
                 {item.badge !== undefined && item.badge > 0 && (
@@ -408,11 +408,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onLogout, onExit
 
           {/* Header Right Actions: Notifications & Settings Profile */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            {/* Supabase Cloud Connection Status Badge */}
+            {/* Connection Status Badge */}
             <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white shadow-2xs text-xs font-medium">
               <span className={`w-2 h-2 rounded-full ${isSupabaseConfigured ? 'bg-emerald-500' : 'bg-amber-400'}`} />
               <span className="text-slate-600">
-                {isSupabaseConfigured ? 'Supabase Live' : 'Demo State'}
+                {isSupabaseConfigured ? 'Live System' : 'Demo Mode'}
               </span>
               {isSupabaseConfigured && (
                 <button

@@ -1,43 +1,44 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { AcademioSkeleton } from '../../common/AcademioSkeleton';
 import {
-  BookOpen,
-  CalendarCheck,
-  Award,
-  ClipboardList,
-  AlertCircle,
-  HelpCircle,
-  Users,
-  Search,
-  CheckCircle2,
-  Clock,
-  Download,
-  Check,
-  X,
-  Lock,
-  Unlock,
-  Shield,
-  Key,
-  Layers,
-  ChevronRight,
-  LogOut,
-  Sliders,
-  User,
-  FolderTree,
-  AlertTriangle,
-  RotateCcw,
-  Save,
-  FileText,
-  Calendar,
-  Mail,
-  Phone,
-  Sparkles,
-  Loader2,
-  RefreshCw,
-  Edit,
-  Trash2,
-  Plus,
-  UserPlus
-} from 'lucide-react';
+  IconBook as BookOpen,
+  IconCalendarCheck as CalendarCheck,
+  IconAward as Award,
+  IconClipboardList as ClipboardList,
+  IconAlertCircle as AlertCircle,
+  IconHelpCircle as HelpCircle,
+  IconUsers as Users,
+  IconSearch as Search,
+  IconCircleCheck as CheckCircle2,
+  IconClock as Clock,
+  IconDownload as Download,
+  IconCheck as Check,
+  IconX as X,
+  IconLock as Lock,
+  IconLockOpen as Unlock,
+  IconShield as Shield,
+  IconKey as Key,
+  IconStack2 as Layers,
+  IconChevronRight as ChevronRight,
+  IconLogout as LogOut,
+  IconAdjustments as Sliders,
+  IconUser as User,
+  IconFolders as FolderTree,
+  IconAlertTriangle as AlertTriangle,
+  IconRotateClockwise as RotateCcw,
+  IconDeviceFloppy as Save,
+  IconFileText as FileText,
+  IconCalendar as Calendar,
+  IconMail as Mail,
+  IconPhone as Phone,
+  IconSparkles as Sparkles,
+  IconLoader2 as Loader2,
+  IconRefresh as RefreshCw,
+  IconEdit as Edit,
+  IconTrash as Trash2,
+  IconPlus as Plus,
+  IconUserPlus as UserPlus,
+} from '@tabler/icons-react';
 import { useApp } from '../../../context/AppContext';
 import { DepartmentSelectField } from '../../common/DepartmentSelectField';
 import { EditSubjectModal, DeleteSubjectModal, SubjectEditTarget } from '../../common/SubjectEditDeleteModals';
@@ -3771,10 +3772,10 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
             <div className="space-y-4">
               <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-xs space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-gray-100">
-                  <h3 className="text-sm font-black text-gray-900">
+                  <h3 className="text-sm font-semibold text-slate-900">
                     Teaching Schedule — {teacherName}
                   </h3>
-                  <span className="text-[10px] font-black tracking-wider uppercase px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 self-start sm:self-auto">
+                  <span className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 self-start sm:self-auto">
                     Personal Schedule
                   </span>
                 </div>
@@ -3814,19 +3815,19 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
                       return (
                         <div
                           key={slot.id}
-                          className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 space-y-3"
+                          className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
                         >
-                          <div className="flex items-start justify-between">
+                          <div className="flex items-start justify-between gap-2">
                             <div className="flex items-center gap-2">
-                              <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-700 text-xs font-black flex items-center justify-center">
+                              <span className="w-6 h-6 rounded-lg bg-slate-200/80 text-slate-800 text-xs font-semibold font-mono tabular-nums flex items-center justify-center shrink-0">
                                 {slot.periodNumber}
                               </span>
                               <div>
-                                <div className="text-xs font-black text-gray-900">{slot.subjectName}</div>
-                                <div className="text-[10px] font-mono font-bold text-indigo-600">{slot.subjectCode}</div>
+                                <div className="text-xs font-semibold text-slate-900">{slot.subjectName}</div>
+                                <div className="text-[11px] font-mono font-medium text-blue-700">{slot.subjectCode}</div>
                               </div>
                             </div>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-gray-200 text-gray-600">
+                            <span className="text-[11px] font-mono tabular-nums font-medium px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 shrink-0">
                               {slot.startTime} – {slot.endTime}
                             </span>
                           </div>
@@ -4179,19 +4180,14 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
     </div>
   );
 
+  const showInitialSkeleton =
+    isSupabaseConfigured && isLoadingData && assignedSubjects.length === 0;
+
   /* =========================================================================================
      MODALS: ATTENDANCE, STUDENT CARD, LOGOUT
   ========================================================================================= */
   return (
     <div className="space-y-6">
-      {/* Loading State in Live Mode */}
-      {isSupabaseConfigured && isLoadingData && assignedSubjects.length === 0 && (
-        <div className="flex flex-col items-center justify-center py-20 space-y-4">
-          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-semibold text-slate-600">Loading teaching courses and student rosters...</p>
-        </div>
-      )}
-
       {/* Error State */}
       {isSupabaseConfigured && dataError && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between">
@@ -4244,14 +4240,16 @@ export const TeacherViews: React.FC<TeacherViewsProps> = ({ onLogout }) => {
       {/* Render Main Content if configured or has courses or on settings or announcements */}
       {currentPage === 'announcements' ? (
         <AnnouncementsView onBack={() => setCurrentPage('dashboard')} />
-      ) : (!isSupabaseConfigured || assignedSubjects.length > 0 || currentPage === 'settings') ? (
-        <>
-          {currentSection === 'my-classes-subjects' && renderMyClasses()}
-          {currentSection === 'student-directory' && renderStudents()}
-          {currentSection === 'academic-management' && renderAcademicManagement()}
-          {currentSection === 'settings' && renderSettings()}
-          {currentSection === 'dashboard' && renderDashboard()}
-        </>
+      ) : (showInitialSkeleton || !isSupabaseConfigured || assignedSubjects.length > 0 || currentPage === 'settings') ? (
+        <AcademioSkeleton loading={showInitialSkeleton}>
+          <>
+            {currentSection === 'my-classes-subjects' && renderMyClasses()}
+            {currentSection === 'student-directory' && renderStudents()}
+            {currentSection === 'academic-management' && renderAcademicManagement()}
+            {currentSection === 'settings' && renderSettings()}
+            {currentSection === 'dashboard' && renderDashboard()}
+          </>
+        </AcademioSkeleton>
       ) : null}
       {/* Attendance Modal */}
       {/* Shared Mark Class Attendance Modal */}

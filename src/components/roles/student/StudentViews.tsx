@@ -1,32 +1,33 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { AcademioSkeleton } from '../../common/AcademioSkeleton';
 import {
-  CalendarCheck,
-  Award,
-  ClipboardList,
-  User,
-  AlertTriangle,
-  Clock,
-  HelpCircle,
-  X,
-  Upload,
-  ChevronRight,
-  ShieldCheck,
-  LogOut,
-  CheckCircle2,
-  AlertCircle,
-  UserPlus,
-  Loader2,
-  Download,
-  RefreshCw,
-  Lock,
-  MessageSquare,
-  Check,
-  RotateCcw,
-  Megaphone,
-  Calendar,
-  FileText,
-  Mail
-} from 'lucide-react';
+  IconCalendarCheck as CalendarCheck,
+  IconAward as Award,
+  IconClipboardList as ClipboardList,
+  IconUser as User,
+  IconAlertTriangle as AlertTriangle,
+  IconClock as Clock,
+  IconHelpCircle as HelpCircle,
+  IconX as X,
+  IconUpload as Upload,
+  IconChevronRight as ChevronRight,
+  IconShieldCheck as ShieldCheck,
+  IconLogout as LogOut,
+  IconCircleCheck as CheckCircle2,
+  IconAlertCircle as AlertCircle,
+  IconUserPlus as UserPlus,
+  IconLoader2 as Loader2,
+  IconDownload as Download,
+  IconRefresh as RefreshCw,
+  IconLock as Lock,
+  IconMessage as MessageSquare,
+  IconCheck as Check,
+  IconRotateClockwise as RotateCcw,
+  IconSpeakerphone as Megaphone,
+  IconCalendar as Calendar,
+  IconFileText as FileText,
+  IconMail as Mail,
+} from '@tabler/icons-react';
 import { AnnouncementsView } from '../../announcements/AnnouncementsView';
 import { ChangePasswordCard } from '../../common/ChangePasswordCard';
 import { AccountSessionCard } from '../../common/AccountSessionCard';
@@ -840,8 +841,8 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
 
     return (
       <div className="space-y-4">
-        {/* Live Sync Banner if loading or error */}
-        {isLive && isLoadingLive && (
+        {/* Live Sync Banner during background refresh when content is already present */}
+        {isLive && isLoadingLive && (liveAttendanceList.length > 0 || liveIAMarksList.length > 0 || Boolean(liveEnrollment)) && (
           <div className="bg-blue-50/70 border border-blue-200 text-blue-800 rounded-xl px-4 py-2.5 flex items-center justify-between text-xs font-medium">
             <div className="flex items-center gap-2">
               <RefreshCw size={14} className="animate-spin text-blue-600" />
@@ -2294,9 +2295,14 @@ export const StudentViews: React.FC<StudentViewsProps> = ({ onLogout }) => {
     }
   };
 
+  const showInitialSkeleton =
+    isLive && isLoadingLive && liveAttendanceList.length === 0 && liveIAMarksList.length === 0 && !liveEnrollment;
+
   return (
     <div>
-      {renderCurrentView()}
+      <AcademioSkeleton loading={showInitialSkeleton}>
+        {renderCurrentView()}
+      </AcademioSkeleton>
 
       {/* Global Assignment Submission Modal */}
       {selectedAssignmentToSubmit && (
