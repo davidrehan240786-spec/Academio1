@@ -1,30 +1,43 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://academio-web.vercel.app",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:5173",
+];
+
 /**
- * Validate request Origin against the configured allowlist.
- * Reads ALLOWED_ORIGIN or ALLOWED_ORIGINS environment variables.
- * Returns the exact matching request origin, or null if allowlist is missing or unapproved.
+ * Validate request Origin against the explicit production/localhost allowlist
+ * combined with ALLOWED_ORIGIN / ALLOWED_ORIGINS environment variables.
+ * Returns the exact matching request origin, or null if unapproved.
  * Strictly avoids wildcard (*) and unverified request-origin reflection.
  */
 function getApprovedOrigin(req: Request): string | null {
-  const allowedOriginsEnv = Deno.env.get("ALLOWED_ORIGIN") || Deno.env.get("ALLOWED_ORIGINS");
-  if (!allowedOriginsEnv || !allowedOriginsEnv.trim()) {
-    return null;
-  }
   const rawOrigin = req.headers.get("Origin");
   if (!rawOrigin || !rawOrigin.trim()) {
     return null;
   }
 
   const normalizedOrigin = rawOrigin.trim().replace(/\/+$/, "").toLowerCase();
-  const allowedList = allowedOriginsEnv
+  const envOrigins = [
+    Deno.env.get("ALLOWED_ORIGIN") || "",
+    Deno.env.get("ALLOWED_ORIGINS") || "",
+  ]
+    .join(",")
     .split(",")
     .map((o) => o.trim().replace(/\/+$/, "").toLowerCase())
     .filter(Boolean);
 
-  if (allowedList.includes(normalizedOrigin)) {
-    return rawOrigin.trim();
+  const allowedSet = new Set([
+    ...DEFAULT_ALLOWED_ORIGINS.map((o) => o.toLowerCase()),
+    ...envOrigins,
+  ]);
+
+  if (allowedSet.has(normalizedOrigin)) {
+    return rawOrigin.trim().replace(/\/+$/, "");
   }
   return null;
 }
@@ -32,7 +45,7 @@ function getApprovedOrigin(req: Request): string | null {
 /**
  * Build CORS headers.
  * Emits Access-Control-Allow-Origin ONLY when an origin is approved.
- * If origin is unapproved or allowlist is missing, returns an empty header map.
+ * If origin is unapproved, returns an empty header map.
  */
 function buildCorsHeaders(approvedOrigin: string | null): Record<string, string> {
   if (!approvedOrigin) {
@@ -42,6 +55,7 @@ function buildCorsHeaders(approvedOrigin: string | null): Record<string, string>
     "Access-Control-Allow-Origin": approvedOrigin,
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
 }
@@ -96,7 +110,7 @@ serve(async (req: Request) => {
     if (!approvedOrigin) {
       return new Response("Forbidden: Origin not allowed", { status: 403 });
     }
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { status: 200, headers: corsHeaders });
   }
 
   // 3. Reject non-POST HTTP methods

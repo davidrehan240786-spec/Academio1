@@ -118,6 +118,12 @@
     transition: background-color 9999s ease-in-out 0s;
   }
 
+  /* Hide native Edge/Chrome password reveal and clear controls when custom toggles are used */
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
+
   select option,
   select optgroup {
     background-color: var(--color-popover);

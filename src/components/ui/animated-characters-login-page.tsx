@@ -236,6 +236,7 @@ export function AnimatedLoginPage({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
+  const [isResetPasswordFocused, setIsResetPasswordFocused] = useState(false);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
 
   // Timer for resend verification email cooldown
@@ -381,17 +382,20 @@ export function AnimatedLoginPage({
     tab === 'signin'
       ? password.length
       : tab === 'reset-password'
-      ? newPassword.length
+      ? Math.max(newPassword.length, confirmNewPassword.length)
       : regPassword.length;
   const isCurrentPasswordVisible =
     tab === 'signin'
       ? showPassword
       : tab === 'reset-password'
-      ? showNewPassword
+      ? (showNewPassword || showConfirmNewPassword)
       : showPassword;
+  const shouldLookAway =
+    (activePasswordLength > 0 && isCurrentPasswordVisible) ||
+    (tab === 'reset-password' && (isResetPasswordFocused || isCurrentPasswordVisible));
 
   useEffect(() => {
-    if (activePasswordLength > 0 && isCurrentPasswordVisible) {
+    if (shouldLookAway) {
       const schedulePeek = () => {
         const peekInterval = setTimeout(() => {
           setIsPurplePeeking(true);
@@ -407,7 +411,7 @@ export function AnimatedLoginPage({
     } else {
       setIsPurplePeeking(false);
     }
-  }, [activePasswordLength, isCurrentPasswordVisible]);
+  }, [shouldLookAway]);
 
   const calculatePosition = (ref: React.RefObject<HTMLDivElement | null>) => {
     if (!ref.current) return { faceX: 0, faceY: 0, bodySkew: 0 };
@@ -693,13 +697,13 @@ export function AnimatedLoginPage({
               style={{
                 left: '70px',
                 width: '180px',
-                height: (isTyping || (activePasswordLength > 0 && !showPassword)) ? '440px' : '400px',
+                height: (isTyping || (activePasswordLength > 0 && !isCurrentPasswordVisible)) ? '440px' : '400px',
                 backgroundColor: '#6C3FF5',
                 borderRadius: '40px 40px 0 0',
                 zIndex: 1,
-                transform: (activePasswordLength > 0 && showPassword)
+                transform: shouldLookAway
                   ? `skewX(0deg)`
-                  : (isTyping || (activePasswordLength > 0 && !showPassword))
+                  : (isTyping || (activePasswordLength > 0 && !isCurrentPasswordVisible))
                     ? `skewX(${(purplePos.bodySkew || 0) - 12}deg) translateX(40px)` 
                     : `skewX(${purplePos.bodySkew || 0}deg)`,
                 transformOrigin: 'bottom center',
@@ -708,8 +712,8 @@ export function AnimatedLoginPage({
               <div 
                 className="absolute flex gap-8 transition-all duration-700 ease-in-out"
                 style={{
-                  left: (activePasswordLength > 0 && showPassword) ? `20px` : isLookingAtEachOther ? `55px` : `${45 + purplePos.faceX}px`,
-                  top: (activePasswordLength > 0 && showPassword) ? `35px` : isLookingAtEachOther ? `65px` : `${40 + purplePos.faceY}px`,
+                  left: shouldLookAway ? `20px` : isLookingAtEachOther ? `55px` : `${45 + purplePos.faceX}px`,
+                  top: shouldLookAway ? `35px` : isLookingAtEachOther ? `65px` : `${40 + purplePos.faceY}px`,
                 }}
               >
                 <EyeBall 
@@ -719,8 +723,8 @@ export function AnimatedLoginPage({
                   eyeColor="white" 
                   pupilColor="#2D2D2D" 
                   isBlinking={isPurpleBlinking}
-                  forceLookX={(activePasswordLength > 0 && showPassword) ? (isPurplePeeking ? 4 : -4) : isLookingAtEachOther ? 3 : undefined}
-                  forceLookY={(activePasswordLength > 0 && showPassword) ? (isPurplePeeking ? 5 : -4) : isLookingAtEachOther ? 4 : undefined}
+                  forceLookX={shouldLookAway ? (isPurplePeeking ? 4 : -4) : isLookingAtEachOther ? 3 : undefined}
+                  forceLookY={shouldLookAway ? (isPurplePeeking ? 5 : -4) : isLookingAtEachOther ? 4 : undefined}
                 />
                 <EyeBall 
                   size={18} 
@@ -729,8 +733,8 @@ export function AnimatedLoginPage({
                   eyeColor="white" 
                   pupilColor="#2D2D2D" 
                   isBlinking={isPurpleBlinking}
-                  forceLookX={(activePasswordLength > 0 && showPassword) ? (isPurplePeeking ? 4 : -4) : isLookingAtEachOther ? 3 : undefined}
-                  forceLookY={(activePasswordLength > 0 && showPassword) ? (isPurplePeeking ? 5 : -4) : isLookingAtEachOther ? 4 : undefined}
+                  forceLookX={shouldLookAway ? (isPurplePeeking ? 4 : -4) : isLookingAtEachOther ? 3 : undefined}
+                  forceLookY={shouldLookAway ? (isPurplePeeking ? 5 : -4) : isLookingAtEachOther ? 4 : undefined}
                 />
               </div>
             </div>
@@ -746,11 +750,11 @@ export function AnimatedLoginPage({
                 backgroundColor: '#2D2D2D',
                 borderRadius: '30px 30px 0 0',
                 zIndex: 2,
-                transform: (activePasswordLength > 0 && showPassword)
+                transform: shouldLookAway
                   ? `skewX(0deg)`
                   : isLookingAtEachOther
                     ? `skewX(${(blackPos.bodySkew || 0) * 1.5 + 10}deg) translateX(20px)`
-                    : (isTyping || (activePasswordLength > 0 && !showPassword))
+                    : (isTyping || (activePasswordLength > 0 && !isCurrentPasswordVisible))
                       ? `skewX(${(blackPos.bodySkew || 0) * 1.5}deg)` 
                       : `skewX(${blackPos.bodySkew || 0}deg)`,
                 transformOrigin: 'bottom center',
@@ -759,8 +763,8 @@ export function AnimatedLoginPage({
               <div 
                 className="absolute flex gap-6 transition-all duration-700 ease-in-out"
                 style={{
-                  left: (activePasswordLength > 0 && showPassword) ? `10px` : isLookingAtEachOther ? `32px` : `${26 + blackPos.faceX}px`,
-                  top: (activePasswordLength > 0 && showPassword) ? `28px` : isLookingAtEachOther ? `12px` : `${32 + blackPos.faceY}px`,
+                  left: shouldLookAway ? `10px` : isLookingAtEachOther ? `32px` : `${26 + blackPos.faceX}px`,
+                  top: shouldLookAway ? `28px` : isLookingAtEachOther ? `12px` : `${32 + blackPos.faceY}px`,
                 }}
               >
                 <EyeBall 
@@ -770,8 +774,8 @@ export function AnimatedLoginPage({
                   eyeColor="white" 
                   pupilColor="#2D2D2D" 
                   isBlinking={isBlackBlinking}
-                  forceLookX={(activePasswordLength > 0 && showPassword) ? -4 : isLookingAtEachOther ? 0 : undefined}
-                  forceLookY={(activePasswordLength > 0 && showPassword) ? -4 : isLookingAtEachOther ? -4 : undefined}
+                  forceLookX={shouldLookAway ? -4 : isLookingAtEachOther ? 0 : undefined}
+                  forceLookY={shouldLookAway ? -4 : isLookingAtEachOther ? -4 : undefined}
                 />
                 <EyeBall 
                   size={16} 
@@ -780,8 +784,8 @@ export function AnimatedLoginPage({
                   eyeColor="white" 
                   pupilColor="#2D2D2D" 
                   isBlinking={isBlackBlinking}
-                  forceLookX={(activePasswordLength > 0 && showPassword) ? -4 : isLookingAtEachOther ? 0 : undefined}
-                  forceLookY={(activePasswordLength > 0 && showPassword) ? -4 : isLookingAtEachOther ? -4 : undefined}
+                  forceLookX={shouldLookAway ? -4 : isLookingAtEachOther ? 0 : undefined}
+                  forceLookY={shouldLookAway ? -4 : isLookingAtEachOther ? -4 : undefined}
                 />
               </div>
             </div>
@@ -797,19 +801,19 @@ export function AnimatedLoginPage({
                 zIndex: 3,
                 backgroundColor: '#FF9B6B',
                 borderRadius: '120px 120px 0 0',
-                transform: (activePasswordLength > 0 && showPassword) ? `skewX(0deg)` : `skewX(${orangePos.bodySkew || 0}deg)`,
+                transform: shouldLookAway ? `skewX(0deg)` : `skewX(${orangePos.bodySkew || 0}deg)`,
                 transformOrigin: 'bottom center',
               }}
             >
               <div 
                 className="absolute flex gap-8 transition-all duration-200 ease-out"
                 style={{
-                  left: (activePasswordLength > 0 && showPassword) ? `50px` : `${82 + (orangePos.faceX || 0)}px`,
-                  top: (activePasswordLength > 0 && showPassword) ? `85px` : `${90 + (orangePos.faceY || 0)}px`,
+                  left: shouldLookAway ? `50px` : `${82 + (orangePos.faceX || 0)}px`,
+                  top: shouldLookAway ? `85px` : `${90 + (orangePos.faceY || 0)}px`,
                 }}
               >
-                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={(activePasswordLength > 0 && showPassword) ? -5 : undefined} forceLookY={(activePasswordLength > 0 && showPassword) ? -4 : undefined} />
-                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={(activePasswordLength > 0 && showPassword) ? -5 : undefined} forceLookY={(activePasswordLength > 0 && showPassword) ? -4 : undefined} />
+                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={shouldLookAway ? -5 : undefined} forceLookY={shouldLookAway ? -4 : undefined} />
+                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={shouldLookAway ? -5 : undefined} forceLookY={shouldLookAway ? -4 : undefined} />
               </div>
             </div>
 
@@ -824,25 +828,25 @@ export function AnimatedLoginPage({
                 backgroundColor: '#E8D754',
                 borderRadius: '70px 70px 0 0',
                 zIndex: 4,
-                transform: (activePasswordLength > 0 && showPassword) ? `skewX(0deg)` : `skewX(${yellowPos.bodySkew || 0}deg)`,
+                transform: shouldLookAway ? `skewX(0deg)` : `skewX(${yellowPos.bodySkew || 0}deg)`,
                 transformOrigin: 'bottom center',
               }}
             >
               <div 
                 className="absolute flex gap-6 transition-all duration-200 ease-out"
                 style={{
-                  left: (activePasswordLength > 0 && showPassword) ? `20px` : `${52 + (yellowPos.faceX || 0)}px`,
-                  top: (activePasswordLength > 0 && showPassword) ? `35px` : `${40 + (yellowPos.faceY || 0)}px`,
+                  left: shouldLookAway ? `20px` : `${52 + (yellowPos.faceX || 0)}px`,
+                  top: shouldLookAway ? `35px` : `${40 + (yellowPos.faceY || 0)}px`,
                 }}
               >
-                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={(activePasswordLength > 0 && showPassword) ? -5 : undefined} forceLookY={(activePasswordLength > 0 && showPassword) ? -4 : undefined} />
-                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={(activePasswordLength > 0 && showPassword) ? -5 : undefined} forceLookY={(activePasswordLength > 0 && showPassword) ? -4 : undefined} />
+                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={shouldLookAway ? -5 : undefined} forceLookY={shouldLookAway ? -4 : undefined} />
+                <Pupil size={12} maxDistance={5} pupilColor="#2D2D2D" forceLookX={shouldLookAway ? -5 : undefined} forceLookY={shouldLookAway ? -4 : undefined} />
               </div>
               <div 
                 className="absolute w-20 h-[4px] bg-[#2D2D2D] rounded-full transition-all duration-200 ease-out"
                 style={{
-                  left: (activePasswordLength > 0 && showPassword) ? `10px` : `${40 + (yellowPos.faceX || 0)}px`,
-                  top: (activePasswordLength > 0 && showPassword) ? `88px` : `${88 + (yellowPos.faceY || 0)}px`,
+                  left: shouldLookAway ? `10px` : `${40 + (yellowPos.faceX || 0)}px`,
+                  top: shouldLookAway ? `88px` : `${88 + (yellowPos.faceY || 0)}px`,
                 }}
               />
             </div>
@@ -1478,15 +1482,22 @@ export function AnimatedLoginPage({
                     placeholder="Minimum 6 characters"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    onFocus={() => setIsTyping(true)}
-                    onBlur={() => setIsTyping(false)}
+                    onFocus={() => {
+                      setIsTyping(true);
+                      setIsResetPasswordFocused(true);
+                    }}
+                    onBlur={() => {
+                      setIsTyping(false);
+                      setIsResetPasswordFocused(false);
+                    }}
                     required
                     className="h-11 bg-gray-50 border-gray-200 rounded-xl px-3.5 pr-11 font-medium text-sm focus:ring-black focus:border-black transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition-colors"
+                    aria-label={showNewPassword ? "Hide new password" : "Show new password"}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition-colors cursor-pointer"
                   >
                     {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
@@ -1504,15 +1515,22 @@ export function AnimatedLoginPage({
                     placeholder="Re-enter new password"
                     value={confirmNewPassword}
                     onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    onFocus={() => setIsTyping(true)}
-                    onBlur={() => setIsTyping(false)}
+                    onFocus={() => {
+                      setIsTyping(true);
+                      setIsResetPasswordFocused(true);
+                    }}
+                    onBlur={() => {
+                      setIsTyping(false);
+                      setIsResetPasswordFocused(false);
+                    }}
                     required
                     className="h-11 bg-gray-50 border-gray-200 rounded-xl px-3.5 pr-11 font-medium text-sm focus:ring-black focus:border-black transition-all"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmNewPassword(!showConfirmNewPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition-colors"
+                    aria-label={showConfirmNewPassword ? "Hide confirm new password" : "Show confirm new password"}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition-colors cursor-pointer"
                   >
                     {showConfirmNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
