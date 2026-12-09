@@ -1,184 +1,155 @@
-# Academio — Engineering Academic Hub & Student Intelligence Portal
+# Academio — College Academic Assistant & Student Intelligence Portal
 
-> **Unified, Role-Gated Academic Management for Engineering Colleges (VTU Compliant)**
+**Unified, Role-Gated Academic Management & Regulatory Intelligence Platform for Colleges and Higher-Education Institutions**
 
-[![React 19](https://img.shields.io/badge/React-19.0.0-61dafb.svg?style=flat&logo=react)](https://react.dev)
-[![Vite 6](https://img.shields.io/badge/Vite-6.2.0-646CFF.svg?style=flat&logo=vite)](https://vitejs.dev)
-[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind-v4-38B2AC.svg?style=flat&logo=tailwind-css)](https://tailwindcss.com)
-[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%2015+-3ECF8E.svg?style=flat&logo=supabase)](https://supabase.com)
-[![TypeScript 5.8](https://img.shields.io/badge/TypeScript-5.8-3178C6.svg?style=flat&logo=typescript)](https://www.typescriptlang.org)
-
----
-
-## 1. Overview
-
-**Academio** is a role-based academic portal designed for engineering colleges. Tailored to the academic regulations of state technical universities (such as Visvesvaraya Technological University - VTU), Academio eliminates attendance shortages, streamlines continuous internal evaluations (CIE / IA), automates section enrollments via secure join codes, and provides early academic intervention warnings.
-
-The application features a **hybrid operational architecture**:
-1. **Live Cloud Mode**: Powered by Supabase PostgreSQL 15+, Row-Level Security (RLS), GoTrue Auth with PKCE verification, and server-side stored procedures.
-2. **Offline Demo Sandbox**: Zero-dependency, in-memory mock environment seeded with realistic college datasets for instant demonstration and development.
+[![Live Portal](https://img.shields.io/badge/Live%20Portal-academio--web.vercel.app-0F172A?style=flat-square&logo=vercel)](https://academio-web.vercel.app/)
+[![React](https://img.shields.io/badge/React-19-2563EB?style=flat-square&logo=react)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-1D4ED8?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-v4-0EA5E9?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
+[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%2015%2B-16A34A?style=flat-square&logo=supabase)](https://supabase.com/)
+[![Audit Tests](https://img.shields.io/badge/Audit%20Tests-652%20Passed%20(100%25)-15803D?style=flat-square)](#testing--quality-assurance)
 
 ---
 
-## 2. Key Features by Role
+## Academic Mini Project Details
 
-### 🏛️ Administrator
-- **Institutional Governance**: College profile configuration, departmental metrics, and academic regulation limits.
-- **User Directory & Provisioning**: View verified profiles across departments, invite faculty/students, promote faculty to Class Teacher or Subject Teacher roles via Edge Function `admin-provision-user`.
-- **Audit Logging**: Real-time audit trail of grade changes, classroom creation, and role modifications (`public.audit_logs`).
-- **Institutional KPIs**: College-wide attendance health, high-risk student alerts, and faculty allocations.
-- **System Config & Announcements**: Manage institutional attendance/IA threshold policies and broadcast campus-wide notices.
+Developed as a **5th Semester B.E. Mini Project** in partial fulfillment of the requirements for the degree of **Bachelor of Engineering in Computer Science and Engineering** under **Visvesvaraya Technological University (VTU), Belagavi** during the academic year **2026–2027**.
 
-### 📋 Class Teacher (Section Coordinator)
-- **Section Stewardship**: Dedicated dashboard for an assigned classroom section (e.g. 5th Sem CSE - Sec A).
-- **Join Requests Queue**: Review and approve/reject student join requests initiated with the classroom's join code.
-- **Cohort Academic Health**: Monitor aggregate attendance, IA performance, and coursework submissions across enrolled subjects.
-- **Discrepancy Resolution**: Review, approve, or reject student-submitted attendance and marks correction requests.
-- **Student Profile Management**: Safely update student contact phone and display name via `coordinator_update_student_profile`.
-- **Coursework Management**: Publish assignment notices with file attachments and track submission completion.
+* **Institution:** Jain College of Engineering and Technology (JCET), Sai Nagar, Hubballi – 580 031
+* **Department:** Department of Computer Science and Engineering
+* **Project Title:** Academio — A College Academic Assistant
+* **Project Guide:** **Prof. Megha S**, Assistant Professor, Dept. of CSE, JCET Hubballi
+* **Project Co-Examiner:** **Prof. Trupti**, Dept. of CSE, JCET Hubballi
+* **Mini Project Coordinator:** **Prof. Shilpa B. Hosagoudra**, Dept. of CSE, JCET Hubballi
+* **Head of Department:** **Dr. Maheshkumar Patil**, HOD, Dept. of CSE, JCET Hubballi
+* **Live Deployment:** [https://academio-web.vercel.app/](https://academio-web.vercel.app/)
 
-### 👩‍🏫 Subject Teacher (Course Instructor)
-- **Period Attendance Ledger**: Fast daily attendance recording with single-click present/absent toggling.
-- **Continuous Internal Evaluation (IA)**: Enter test marks (`IA-1`, `IA-2`, `IA-3`, `Lab Test`) with automatic validation against maximum scores.
-- **Persistent Assignments & Grading**: Publish coursework assignments with instructions, due dates, max marks, and attachments (`public.assignments`). Grade student submissions and record feedback.
-- **Course Analytics**: Class average analysis, highest scores, and pass percentages.
+### Project Team Members
 
-### 🎓 Student
-- **Attendance Intelligence**: Real-time attendance percentage per subject with visual indicator badges:
-  - 🟢 **Safe Zone (≥ 85%)**
-  - 🟡 **Warning Zone (75% – 84.9%)**
-  - 🔴 **Critical Shortage (< 75%)**
-- **CIE / IA Scorecards**: Transparent breakdown of internal assessment marks, class averages, and grading tiers.
-- **Coursework & Submissions Portal**: View upcoming assignments, download assignment brief attachments, upload solution files (PDF / ZIP) to Supabase Storage, and view teacher grading.
-- **In-App Notifications**: Receive persistent academic shortage alerts, deadline warnings, and circular notifications with read tracking.
-- **Self-Service Section Join**: Enter a secret classroom code to submit an enrollment request to your Class Teacher.
-- **Discrepancy Submission**: Submit formal correction requests for attendance or marks with supporting justification.
+| Sl. No. | USN | Student Name | Program & Semester |
+| :---: | :--- | :--- | :--- |
+| 1 | `2JH24CS008` | **Afifa Naaz Susiwale** | B.E. CSE — 5th Semester |
+| 2 | `2JH24CS020` | **Anirudda Puttur** | B.E. CSE — 5th Semester |
+| 3 | `2JH24CS091` | **Mubeen A Navalgund** | B.E. CSE — 5th Semester |
+| 4 | `2JH24CS129` | **Rehan M Ansari** | B.E. CSE — 5th Semester |
 
 ---
 
-## 3. Technology Stack
+## Overview
 
-- **Frontend Framework**: React 19 (Hooks, Context API, Suspense)
-- **Build & Bundler**: Vite 6 (Fast Refresh, ES modules)
-- **Styling & Design System**: Tailwind CSS v4 (`@tailwindcss/vite`), Radix UI Primitives, Lucide Icons
-- **Animation & Motion**: Motion (`framer-motion`) and GSAP for interactive animated SVG character login experience
-- **Backend-as-a-Service**: Supabase Cloud
-  - **Database**: PostgreSQL 15+ with Row-Level Security (RLS)
-  - **Authentication**: Supabase GoTrue with PKCE auth code exchange and email verification
-  - **Data Access**: PostgREST auto-generated RESTful API
-  - **Security Procedures**: Custom PL/pgSQL stored procedures (`request_classroom_join`, `respond_to_join_request`)
+**Academio** is a role-based academic management and student intelligence platform designed for colleges and higher-education institutions. It brings attendance monitoring, Continuous Internal Evaluation (CIE / IA), coursework submissions, weekly timetables, early shortage alerts, and official academic reports into one connected system—replacing fragmented paper registers and disconnected spreadsheets.
+
+
+
+## Key Features by Role
+
+### Institutional Administrator
+* **White-Label Institution Profile:** Configure college name, short code, university affiliation, program labels, logo, contact channels, and active departments without touching code.
+* **User Directory & Bulk Onboarding:** Browse user accounts across departments, import students and faculty in bulk via Excel (`.xlsx` / `.xls`), generate temporary credentials, and provision faculty roles through the `admin-provision-user` Edge Function.
+* **Cohort Lifecycle & Timetables:** Run semester cohort promotions, academic year rollovers, faculty workload reviews, and conflict-checked Monday–Saturday (Periods 1–7) timetables.
+* **Immutable Audit Trail:** Inspect and export append-only system and governance event logs (`public.audit_logs`) to CSV.
+
+### Class Teacher (Section Coordinator)
+* **Section Stewardship:** Manage an assigned classroom section, monitor section-wide attendance health, and track shortage watchlists[cite: 10].
+* **Student Join Requests:** Review, approve, or reject student join requests submitted via classroom join codes[cite: 10].
+* **Scoped Faculty & Student Updates:** Manage section subject assignments and update student display names and contact numbers via `coordinator_update_student_profile`[cite: 10].
+* **Regulatory & Roster Exports:** Export consolidated attendance registers in Excel/CSV and printable PDF formats[cite: 10].
+
+### Subject Teacher (Course Instructor)
+* **Period-Wise Attendance Ledger:** Log daily period attendance (`public.attendance_sessions`, Migration `045`) with fast present/absent toggling and duplicate-entry prevention[cite: 10].
+* **Continuous Internal Evaluation (CIE / IA):** Configure per-classroom assessment rules, record test/lab/coursework scores while preserving genuine `0` vs. ungraded states, and detect sharp score drops[cite: 10].
+* **Assignments & Grading:** Publish assignment briefs with attachments in private storage, collect submissions, grade work, and add feedback[cite: 10].
+* **Discrepancy Adjudication:** Review student attendance correction tickets and synchronize attendance records upon approval[cite: 10].
+
+### Student
+* **Attendance & Eligibility Tracking:** View subject-wise attendance percentages with clear status bands[cite: 10]:
+  * **Safe Zone (`≥ 85%`)** — Regular eligibility[cite: 10]
+  * **Warning Zone (`75% – 84.9%`)** — Condonation / early attention band[cite: 10]
+  * **Critical / Shortage (`< 75%` / `< 65%`)** — Early-warning alerts for timely action[cite: 10]
+* **CIE Scorecards & Report Card:** Inspect internal assessment scores, class averages, and printable term academic report cards[cite: 10].
+* **Assignments & Timetables:** Check weekly schedules, download assignment instructions, upload submissions (PDF / ZIP), and track grades[cite: 10].
+* **Join Requests :** Join a classroom section using a join code [cite: 10].
 
 ---
 
-## 4. Repository Structure
+## Technology Stack
 
-```
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 19, TypeScript 5.8 (`strict` mode), Vite 6 |
+| **Styling & UI** | Tailwind CSS v4 (`@tailwindcss/vite`), Radix UI Primitives, `@tabler/icons-react`, `auto-skeleton-react` |
+| **Motion & Spreadsheets** | Motion (Framer Motion), GSAP (interactive login characters), SheetJS (`xlsx`) |
+| **Backend & Database** | Supabase Cloud, PostgreSQL 15+, Row-Level Security (RLS) |
+| **Auth & Storage** | GoTrue Auth (PKCE, password recovery, first-login password change), PostgREST, Deno Edge Functions, private Supabase Storage |
+| **Hosting & PWA** | Vercel Edge CDN & PWA Service Worker |[cite: 10]
+
+---
+
+## Repository Structure
+
+```text
 Academio/
-├── public/                     # Static assets (favicons, icons)
+├── public/                             # Static assets, manifest, and service worker
+├── scripts/
+│   └── run-audit-tests.mjs             # Automated regression & audit test suite
 ├── src/
-│   ├── main.tsx                # Application entry point
-│   ├── App.tsx                 # Mode selector & layout dispatcher
-│   ├── index.css               # Tailwind CSS v4 directives & theme tokens
+│   ├── main.tsx                        # Application entry point
+│   ├── App.tsx                         # Auth flow, mode handling & layout entry
+│   ├── index.css                       # Tailwind v4 tokens, form states & print styles
 │   ├── context/
-│   │   └── AppContext.tsx      # Central reactive store & Supabase coordinator
+│   │   └── AppContext.tsx              # Central state store & Supabase coordinator
 │   ├── data/
-│   │   └── mockData.ts         # Offline demo seed data
+│   │   └── mockData.ts                 # Offline demo seed data
 │   ├── types/
-│   │   └── academic.ts         # TypeScript domain models
+│   │   └── academic.ts                 # Domain TypeScript types
 │   ├── lib/
-│   │   ├── utils.ts            # Class merging utility (clsx + tailwind-merge)
-│   │   ├── mappers.ts          # Postgres Row ↔ Frontend Model converters
+│   │   ├── attendance-intelligence.ts  # Threshold & shortage calculations
+│   │   ├── performance-ledger.ts       # Consolidated CIE & shortage reports
+│   │   ├── institution.ts              # White-label institution configuration helpers
+│   │   ├── mappers.ts                  # Database <-> frontend model converters
+│   │   ├── utils.ts                    # Class name utilities
 │   │   └── supabase/
-│   │       ├── client.ts       # Supabase client singleton
-│   │       ├── types.ts        # Database schema definitions
-│   │       ├── auth.ts         # GoTrue auth wrappers
-│   │       ├── api.ts          # PostgREST and RPC helpers
-│   │       └── index.ts        # Barrel export
+│   │       ├── client.ts               # Supabase client initialization
+│   │       ├── types.ts                # Database row & RPC types
+│   │       ├── auth.ts                 # Auth helpers
+│   │       ├── api.ts                  # Data & RPC helpers
+│   │       └── index.ts                # Barrel exports
 │   └── components/
-│       ├── Dashboard.tsx       # Role-based dashboard dispatcher
+│       ├── Dashboard.tsx               # Role-based workspace router
 │       ├── layout/
-│       │   └── AppLayout.tsx   # Global shell (navbar, search, notifications)
+│       │   └── AppLayout.tsx           # Navigation shell & notifications
 │       ├── ui/
-│       │   ├── animated-characters-login-page.tsx # Animated SVG login & verification
-│       │   └── ...             # Radix UI and shadcn-compatible primitives
+│       │   ├── animated-characters-login-page.tsx
+│       │   └── ...                     # Reusable UI primitives
 │       └── roles/
-│           ├── admin/          # Admin management views
-│           ├── classteacher/   # Class Teacher coordination views
-│           ├── teacher/        # Subject Teacher attendance & IA views
-│           └── student/        # Student self-service views
+│           ├── admin/                  # Admin views
+│           ├── classteacher/           # Class Teacher views
+│           ├── teacher/                # Subject Teacher views
+│           └── student/                # Student views
 ├── supabase/
+│   ├── functions/
+│   │   └── admin-provision-user/       # Edge Function for faculty account provisioning
 │   └── migrations/
-│       ├── 001_initial_schema.sql
-│       ├── 002_add_department_to_profiles.sql
-│       └── 003_fix_classrooms_and_profile_permissions.sql
-├── package.json                # Project dependencies and npm scripts
-├── tsconfig.json               # TypeScript compiler configuration
-└── vite.config.ts              # Vite bundler configuration
-```
+│       ├── 001_initial_schema.sql      # Initial schema & RLS setup
+│       ├── ...                         # Incremental schema & policy migrations
+│       └── 046_institution_profile_config.sql
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```[cite: 10]
 
 ---
 
-## 5. Getting Started
+## Getting Started
 
 ### Prerequisites
-- **Node.js**: Version 20.x or higher
-- **Package Manager**: `npm` or `bun`
-- **Supabase Account**: (Optional, for Live Cloud Mode)
+- **Node.js:** v20.x or v22.x LTS
+- **Package Manager:** `npm` v10.x+
+- **Supabase Account:** Optional (required for Live Cloud Mode; omit values to run in Offline Demo Sandbox mode)
 
-### Step 1: Install Dependencies
+### 1. Install Dependencies
 ```bash
+git clone https://github.com/davidrehan240786-spec/Academio1.git
+cd Academio1
 npm install
 ```
-
-### Step 2: Configure Environment Variables
-Copy the template file to `.env.local`:
-```bash
-cp .env.example .env.local
-```
-
-For **Live Cloud Mode**, configure your project credentials from your Supabase Dashboard:
-```env
-VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
-VITE_SUPABASE_ANON_KEY=<your-anon-public-key>
-```
-*(Leave empty or omit to run in Offline Demo Sandbox mode).*
-
-### Step 3: Run Database Migrations (Cloud Mode)
-If using Supabase, execute the sequential SQL migration files (`001` through `016`) in the **Supabase SQL Editor** (see [DEPLOYMENT.md](./DEPLOYMENT.md) for the complete migration matrix and detailed instructions).
-
-To promote your initial administrative account:
-```sql
-UPDATE public.profiles
-SET role = 'admin'
-WHERE id = '<YOUR-SUPABASE-AUTH-UUID>';
-```
-
-### Step 4: Launch Development Server
-```bash
-npm run dev
-```
-Open [http://localhost:3000](http://localhost:3000) in your browser.
-
----
-
-## 6. Project Documentation Index
-
-For in-depth architectural and operational guides, consult the full documentation suite:
-
-| Document | Description |
-| :--- | :--- |
-| [**DEPLOYMENT.md**](./DEPLOYMENT.md) | **Production deployment runbook, migrations 001–016, hosting & disaster recovery** |
-| [**PRD.md**](./PRD.md) | Product Requirements Document & VTU regulations |
-| [**DESIGN.md**](./DESIGN.md) | UI/UX design system, color tokens, and motion guidelines |
-| [**ARCHITECTURE.md**](./ARCHITECTURE.md) | Technical architecture, data flow, and security model |
-| [**DATABASE.md**](./DATABASE.md) | Postgres schema, tables, triggers, RLS, and ERD |
-| [**API.md**](./API.md) | Client API wrappers and RPC service contracts |
-| [**AGENTS.md**](./AGENTS.md) | Operational guidelines and constraints for AI agents |
-| [**PLAN.md**](./PLAN.md) | Phased development roadmap and milestones |
-| [**SETUP.md**](./SETUP.md) | Complete local development and cloud configuration guide |
-| [**FEATURES.md**](./FEATURES.md) | Feature matrix: Implemented vs Partial vs Planned |
-| [**AUTH.md**](./AUTH.md) | Authentication, role immutability, and email verification |
-| [**MCP.md**](./MCP.md) | Model Context Protocol specifications and agent tooling |
-| [**INTEGRATIONS.md**](./INTEGRATIONS.md) | External integrations (Supabase, VTU, Future LMS) |
-| [**TESTING.md**](./TESTING.md) | Test strategies, RLS test suite, and QA checklist |
-| [**DEBUGGING.md**](./DEBUGGING.md) | Diagnostic guide for common auth and database errors |
